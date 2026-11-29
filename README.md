@@ -5,7 +5,7 @@ Apache-2.0 许可与构建约定（C++17、MSVC `/utf-8`、UTF-8 BOM 源码、CM
 
 当前版本 **1.0.0**，改动按时间记录在 [CHANGELOG.md](CHANGELOG.md)。
 
-主要用于 [Void Craft Launcher](https://github.com/XG-cyhilu/Void-Craft-UI) 及其生态，
+主要用于 [Void Craft Launcher](https://github.com/XG-cyhilu/Void-Craft-Launcher--VCL) 及其生态，
 但模块之间互不依赖，也可以在任何 Windows C++17 工程里直接用。
 
 ## 模块
