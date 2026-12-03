@@ -24,7 +24,7 @@
 // XGNET —— HTTP 客户端（Windows / C++17 / 静态库 / Apache-2.0）
 //
 // 同步请求，一个 Client 复用一个 easy handle：连接与 TLS 会话都会复用。
-// 适合"拿个 JSON、查个版本号、调个 API"，不适合大文件下载（那是 XGDL 的活）。
+// 适合"拿个 JSON、查个版本号、调个 API"，不适合大文件下载（交给专用下载器，如 Zoe / aria2）。
 // 调用方自己放到后台线程（配 XGTHREAD::Pool 即可），库内不另起线程。
 
 namespace xgnet {

@@ -3,6 +3,14 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本。
 每个模块目录下另有自己的 README，写的是**怎么用**；这里只记**什么时候加了什么**。
 
+## [未发布] — 2026-12-03
+
+### 移除（BREAKING）
+
+- **XGDL（`modDownload/`）停止维护并从仓库删除**，连同 `XGDL::xgdl` 目标、`CPPLOCLIB_BUILD_DOWNLOAD`
+  选项、`xgt_download_selfcheck` 用例、XGCORE 聚合头里的 `xgdl` 分支，以及各文档中的引用一并移除。
+  XGDL目前已停止维护（已删除），如有下载库需要我推荐Zoe（winsoft666/Zoe | MIT）和aria2（aria2/aria2 | GNU GPLv2）。
+
 ## [1.0.0] — 2026-11-24
 
 首个完整的聚合版本。12 个模块 + 聚合头，全部独立可构建、独立可 `find_package`。

@@ -15,7 +15,7 @@ auto fileHash = xgcrypto::HashFileHex(xgcrypto::Alg::Sha256, L"setup.zip");
 
 MD5/SHA 自己写的问题不在于写不出来，而在于**没人会去测边界**：消息长度 55/56/64 字节的补位边界、SHA1 的 80 轮溢出、SHA256 的 32 位加法回绕。CNG 是系统自带、被 fuzzing 过的实现，调用成本也就一次 `BCryptOpenAlgorithmProvider`。
 
-代价是 Windows only，和 XGDL / XGPROC / XGZIP 一致，不是额外限制。
+代价是 Windows only，和 XGPROC / XGZIP 一致，不是额外限制。
 
 ## API
 

@@ -74,9 +74,3 @@ endif()
 if (TARGET XGCORE::xgcore)
     xgt_add_test(core XGCORE::xgcore)
 endif()
-
-# XGDL 的自检已经写在 demo 里（自带回环 HTTP 服务，不需要外网），直接拿来当一条测试。
-if (TARGET xgdl_demo)
-    add_test(NAME xgt_download_selfcheck COMMAND xgdl_demo --selfcheck)
-    set_tests_properties(xgt_download_selfcheck PROPERTIES TIMEOUT 180)
-endif()

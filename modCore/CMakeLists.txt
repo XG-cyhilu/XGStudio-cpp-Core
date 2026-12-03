@@ -43,7 +43,7 @@ target_compile_options(xgcore PRIVATE /utf-8 /W3)
 set_target_properties(xgcore PROPERTIES DEBUG_POSTFIX d)
 
 set(_xgcore_modules "")
-foreach (_m IN ITEMS XGDL::xgdl XGLOG::xglog XGPROC::xgproc XGCRYPTO::xgcrypto
+foreach (_m IN ITEMS XGLOG::xglog XGPROC::xgproc XGCRYPTO::xgcrypto
                         XGZIP::xgzip XGFS::xgfs XGCFG::xgcfg XGTHREAD::xgthread
                         XGNET::xgnet XGSECURE::xgsecure XGSHELL::xgshell XGCRASH::xgcrash)
     if (TARGET ${_m})

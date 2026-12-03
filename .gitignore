@@ -23,8 +23,6 @@ CMakeUserPresets.json
 
 # 测试残留
 *.part*
-xgdl_trace.log
-xgdl_demo.log
 /testout/
 **/batchout/
 

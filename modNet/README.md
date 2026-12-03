@@ -17,7 +17,7 @@ if (client.Get("https://registry.npmmirror.com/typescript/latest", res) && res.I
 ## 定位
 
 - **同步**：调用线程阻塞到响应返回。库内不另起线程——要后台执行就配 `XGTHREAD::Pool`，这两块是设计成一对的。
-- **小负载**：拿 JSON、查版本号、调 API、下载一个几 KB 的清单。大文件请走 XGDL（它有分块 Range、SHA1 校验、背压和重试）。
+- **小负载**：拿 JSON、查版本号、调 API、下载一个几 KB 的清单。大文件请用专用下载器（Zoe、aria2 之类，它们有分块 Range、校验、背压和重试）。
 - **连接复用**：`Client` 内部一个 `CURL*`，`easy_reset` 于每次请求但保留连接池与 TLS 会话；第二次同域请求通常从 200ms 降到 20ms 量级。
 
 ## API
@@ -106,8 +106,7 @@ cookie 引擎是内存表 + 文件落盘：一个 `Client` 内跨请求共享，
 
 1. `-DXGNET_CURL_DIR=<prefix>`（含 `include/curl/curl.h` 与 `lib/libcurl.lib`）
 2. `<repo>/.deps/curl-install`
-3. `<repo>/modDownload/.deps/curl-install`（XGDL 自己编出来的那份）
-4. 都没有则 `find_package(CURL REQUIRED)`
+3. 都没有则 `find_package(CURL REQUIRED)`
 
 ```powershell
 cmake -S . -B build -G "Visual Studio 17 2022" -A x64

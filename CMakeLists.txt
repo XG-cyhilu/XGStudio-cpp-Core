@@ -16,18 +16,17 @@
 
 # cpploclib —— XGstudio 的 C++ 公共组件聚合（每个子目录一个独立可用的库）
 #
-#   modDownload/   XGDL，多路复用下载库          → 目标 XGDL::xgdl
+#   modLog/        XGLOG，异步日志                  → 目标 XGLOG::xglog
 #
 # 用法（二选一）：
 #   add_subdirectory(cpploclib)
-#   target_link_libraries(YourApp PRIVATE XGDL::xgdl)
+#   target_link_libraries(YourApp PRIVATE XGLOG::xglog)
 #
 # 或者单独使用某个模块目录，各模块自身也能独立 configure。
 
 cmake_minimum_required(VERSION 3.20)
 project(cpploclib VERSION 1.0.0 LANGUAGES CXX)
 
-option(CPPLOCLIB_BUILD_DOWNLOAD "Build the XGDL download module" ON)
 option(CPPLOCLIB_BUILD_LOG "Build the XGLOG logging module" ON)
 option(CPPLOCLIB_BUILD_PROC "Build the XGPROC subprocess module" ON)
 option(CPPLOCLIB_BUILD_CRYPTO "Build the XGCRYPTO digest module" ON)
@@ -41,12 +40,7 @@ option(CPPLOCLIB_BUILD_SHELL "Build the XGSHELL Windows shell integration module
 option(CPPLOCLIB_BUILD_CRASH "Build the XGCRASH minidump module" ON)
 option(CPPLOCLIB_BUILD_CORE "Build the XGCORE umbrella header / version module" ON)
 option(CPPLOCLIB_BUILD_DEMOS "Build module demos" ON)
-option(CPPLOCLIB_BUILD_TESTS "Register the ctest suites (needs -DCPPLOCLIB_BUILD_DEMOS=ON only for the XGDL selfcheck)" OFF)
-
-if (CPPLOCLIB_BUILD_DOWNLOAD)
-    set(XGDL_BUILD_DEMO ${CPPLOCLIB_BUILD_DEMOS} CACHE BOOL "" FORCE)
-    add_subdirectory(modDownload)
-endif()
+option(CPPLOCLIB_BUILD_TESTS "Register the ctest suites" OFF)
 
 if (CPPLOCLIB_BUILD_LOG)
     set(XGLOG_BUILD_DEMO ${CPPLOCLIB_BUILD_DEMOS} CACHE BOOL "" FORCE)

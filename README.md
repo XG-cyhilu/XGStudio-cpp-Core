@@ -12,7 +12,6 @@ Apache-2.0 许可与构建约定（C++17、MSVC `/utf-8`、UTF-8 BOM 源码、CM
 
 | 目录 | 库 | CMake 目标 | 说明 |
 |---|---|---|---|
-| `modDownload/` | XGDL | `XGDL::xgdl` | libcurl `CURLM` 多路复用 + 大小文件分离线程池的下载库：分块 Range、镜像回退、`.part` 断点续传、MD5/SHA1/SHA256/SHA512 校验、请求头、原子进度轮询及 UI 事件 |
 | `modLog/` | XGLOG | `XGLOG::xglog` | 异步日志：固定内存环形队列、队列满即丢并计数、分级过滤、文件轮转、控制台着色、UI 轮询拉取 |
 | `modProc/` | XGPROC | `XGPROC::xgproc` | 通用子进程：Job 对象托管整棵进程树、stdout/stderr 按行回收、轮询取行、stdin 写入、超时与退出码、OEM/UTF-8 自动转码 |
 | `modCrypto/` | XGCRYPTO | `XGCRYPTO::xgcrypto` | 摘要计算：MD5/SHA1/SHA256/SHA384/SHA512 的增量与一次性接口、文件哈希、CRC 校验配套的定长比较（CNG 实现） |
@@ -28,10 +27,12 @@ Apache-2.0 许可与构建约定（C++17、MSVC `/utf-8`、UTF-8 BOM 源码、CM
 
 后续模块在此表登记。
 
+> **XGDL目前已停止维护（已删除）**，如有下载库需要我推荐Zoe（winsoft666/Zoe | MIT）和aria2（aria2/aria2 | GNU GPLv2）。
+
 ## 依赖
 
 统一走 [vcpkg](https://github.com/microsoft/vcpkg)（`vcpkg.json` 已声明），或按各模块 README 自行
-准备静态依赖。XGDL 需要的静态 libcurl 必须开 `schannel`，不需要 OpenSSL / nghttp2 / zlib。
+准备静态依赖。XGNET 需要的静态 libcurl 必须开 `schannel`，不需要 OpenSSL / nghttp2 / zlib。
 
 ```powershell
 vcpkg install --triplet x64-windows-static
@@ -45,7 +46,7 @@ cmake --build .build --config Release
 
 ```cmake
 add_subdirectory(third_party/cpploclib)
-target_link_libraries(YourApp PRIVATE XGDL::xgdl XGLOG::xglog XGPROC::xgproc
+target_link_libraries(YourApp PRIVATE XGLOG::xglog XGPROC::xgproc
                                         XGCRYPTO::xgcrypto XGSECURE::xgsecure XGZIP::xgzip
                                         XGFS::xgfs XGCFG::xgcfg XGTHREAD::xgthread XGNET::xgnet
                                         XGSHELL::xgshell XGCRASH::xgcrash XGCORE::xgcore)
@@ -84,7 +85,6 @@ ctest --test-dir .build -C Release --output-on-failure
 | `xgt_crash` | 真实 dump 落盘（>4KB）、同秒不覆盖、`PruneDumps` 保留数 |
 | `xgt_net` | 百分号/query 编解码、`HasHeader`/`Response::Header`、自建回环 HTTP 服务上的真实请求 |
 | `xgt_core` | 聚合头单 TU 编译、版本与模块清单、跨模块 parse→写盘→读回→哈希 |
-| `xgt_download_selfcheck` | 直接复用 `xgdl_demo --selfcheck`（镜像回退/续传/校验/分块，自带回环服务） |
 
 全部用例**不出网**（网络相关只用 127.0.0.1），可在无外网的 CI 上稳定跑。
 
@@ -93,13 +93,12 @@ ctest --test-dir .build -C Release --output-on-failure
 `.github/workflows/windows.yml`：`windows-latest`（不指定生成器，跟着镜像用装好的 VS），
 configure → build → `ctest`，任一用例失败即红，整轮约 50 秒。
 
-CI **刻意不含 XGDL / XGNET**（配置时 `-DCPPLOCLIB_BUILD_DOWNLOAD=OFF -DCPPLOCLIB_BUILD_NET=OFF`）：
+CI **刻意不含 XGNET**（配置时 `-DCPPLOCLIB_BUILD_NET=OFF`）：
 
-- 两者都要一份**静态 libcurl**，仓库不自带；CI 上要么每次从源码编 curl，要么用 vcpkg，
+- XGNET 要一份**静态 libcurl**，仓库不自带；CI 上要么每次从源码编 curl，要么用 vcpkg，
   而 vcpkg 的 curl CMake 包会在接口里塞 `$<LINK_ONLY:...>` 依赖，CMake 4.x 在生成
   `install(EXPORT)` 时会直接判为非法上下文（`$<LINK_ONLY:...> may only be used for linking`）。
-- 它们的回归在本地做：`xgdl_demo --selfcheck`（自带回环服务，四组用例）+ `xgnet_demo`
-  的编码/代理/gzip/cookie 用例，见各自 README 的实测表。
+- 它的回归在本地做：`xgnet_demo` 的编码/代理/gzip/cookie 用例，见该模块 README 的实测表。
 
 ## 许可
 

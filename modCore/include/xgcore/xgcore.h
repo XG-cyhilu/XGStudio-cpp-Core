@@ -22,17 +22,12 @@
 //   1. 一次性把已构建模块的公开头收进来（用 __has_include 判断，缺哪个就跳过）；
 //   2. 提供版本号与编译期信息，方便上层打日志、做兼容判断。
 //
-// 只想用一两个模块时，直接 include 对应模块头（<xgdl/xgdl.h> 之类），不要引这个聚合头。
+// 只想用一两个模块时，直接 include 对应模块头（<xglog/xglog.h> 之类），不要引这个聚合头。
 
 #define XGCORE_VERSION_MAJOR 1
 #define XGCORE_VERSION_MINOR 0
 #define XGCORE_VERSION_PATCH 0
 #define XGCORE_VERSION_STRING "1.0.0"
-
-#if __has_include(<xgdl/xgdl.h>)
-#include <xgdl/xgdl.h>
-#define XGCORE_HAS_XGDL 1
-#endif
 
 #if __has_include(<xglog/xglog.h>)
 #include <xglog/xglog.h>
@@ -108,7 +103,7 @@ Version GetVersion();
 /** 库本身的编译时间，形如 "Nov 24 2026 09:31:52"。 */
 const char* BuildTimestamp();
 
-/** 当前构建里实际编进来的模块名（按字母序，如 "xgcfg"、"xgdl"）。 */
+/** 当前构建里实际编进来的模块名（按字母序，如 "xgcfg"、"xglog"）。 */
 std::vector<std::string> Modules();
 
 } // namespace xgcore

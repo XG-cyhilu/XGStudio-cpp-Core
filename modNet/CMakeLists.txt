@@ -39,10 +39,9 @@ if (XGNET_CURL_DIR AND EXISTS "${XGNET_CURL_DIR}/include/curl/curl.h")
     find_library(CURL_LIBRARY_VAR NAMES libcurl curl PATHS "${XGNET_CURL_DIR}/lib" NO_DEFAULT_PATH REQUIRED)
     set(CURL_LIBRARY "${CURL_LIBRARY_VAR}")
 else()
-    # 自动探测：仓库根的 .deps，或 XGDL 自己编译出来的那份
+    # 自动探测仓库根的 .deps（自己编好放在那里的静态 curl）
     foreach(cand
-            "${CMAKE_CURRENT_SOURCE_DIR}/../.deps/curl-install"
-            "${CMAKE_CURRENT_SOURCE_DIR}/../modDownload/.deps/curl-install")
+            "${CMAKE_CURRENT_SOURCE_DIR}/../.deps/curl-install")
         if (EXISTS "${cand}/include/curl/curl.h")
             set(CURL_INCLUDE_DIR "${cand}/include")
             find_library(CURL_LIBRARY_VAR NAMES libcurl curl PATHS "${cand}/lib" NO_DEFAULT_PATH)

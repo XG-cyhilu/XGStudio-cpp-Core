@@ -30,14 +30,11 @@ int main() {
 
     auto mods = xgcore::Modules();
     XGT_CHECK(mods.size() >= 10);
-    bool hasCfg = false, hasDl = false;
+    bool hasCfg = false;
     for (const auto& m : mods) {
         if (m == "xgcfg") hasCfg = true;
-        if (m == "xgdl") hasDl = true;
     }
     XGT_CHECK(hasCfg);
-    // xgdl may legitimately be absent (CI builds without the static libcurl)
-    if (!hasDl) printf("note: xgdl not in this build\n");
 
     // cross-module smoke: parse -> atomic write -> read back -> hash
     std::string err;

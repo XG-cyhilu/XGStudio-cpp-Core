@@ -28,9 +28,9 @@ for (const auto& m : xgcore::Modules()) xglog::Info("module: {}", m);
 | `xgcore::VersionString()` | 运行期版本字符串，`1.0.0` |
 | `xgcore::GetVersion()` | 结构体版本，逐字段比较比解析字符串省事 |
 | `xgcore::BuildTimestamp()` | 本库的 `__DATE__ __TIME__`，排查"装的是哪次构建"用 |
-| `xgcore::Modules()` | 本次构建实际编进来的模块名（字母序，`xgdl`、`xgcfg`…） |
+| `xgcore::Modules()` | 本次构建实际编进来的模块名（字母序，`xgcfg`、`xglog`…） |
 
-`Modules()` 的清单是 CMake 构建期生成的（`xgcore_modules.h`），按 `if (TARGET XGDL::xgdl)` 判断，
+`Modules()` 的清单是 CMake 构建期生成的（`xgcore_modules.h`），按 `if (TARGET XGLOG::xglog)` 判断，
 所以关掉模块后清单也跟着变，不会说谎。
 
 ## 取舍
@@ -41,11 +41,11 @@ for (const auto& m : xgcore::Modules()) xglog::Info("module: {}", m);
 
 ## 实测（`xgcore_demo.exe`）
 
-一个 TU 里同时 include 12 个模块头并交叉调用：
+一个 TU 里同时 include 11 个模块头并交叉调用：
 
 ```
 [1] version=1.0.0 (1.0.0) build=Nov 24 2026 09:58:23
-[2] modules=12: xgdl xglog xgproc xgcrypto xgzip xgfs xgcfg xgthread xgnet xgsecure xgshell xgcrash
+[2] modules=11: xglog xgproc xgcrypto xgzip xgfs xgcfg xgthread xgnet xgsecure xgshell xgcrash
 [3] parse=1 write=1 read=1 exists=1 name=XGStudio
 [4] base64=WEdTdHVkaW8= knownFolder=1 path=C:\Users\XG\AppData\Local
 done: OK

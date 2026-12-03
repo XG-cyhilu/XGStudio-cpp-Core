@@ -1,6 +1,6 @@
 # XGLOG
 
-Windows 上的 C++17 异步日志库。跟 XGDL 同一套取向：**调用线程不碰 I/O、队列满就丢、UI 只轮询不回调**。
+Windows 上的 C++17 异步日志库。跟 XGPROC 同一套取向：**调用线程不碰 I/O、队列满就丢、UI 只轮询不回调**。
 
 ```cpp
 #include <xglog/xglog.h>
@@ -30,7 +30,7 @@ xglog::Shutdown();
   所以「崩溃前最后一条 Error」一定是落盘的，Trace 级别的可能丢最后几百毫秒。
 - **轮转**：单文件超过 `maxFileBytes`（默认 8MB）就改名成 `base-YYYYMMDD-HHMMSS-N.log` 并新建，
   只保留 `maxFiles` 个旧文件。每次启动都会把上一轮的 `base.log` 轮转掉，不跨进程追加。
-- **UI 轮询**：`xglog::UiPoll(Record&)` 拉取最近 `uiCapacity` 条，跟 XGDL 的 `PollEvent` 一个用法，
+- **UI 轮询**：`xglog::UiPoll(Record&)` 拉取最近 `uiCapacity` 条，
   UI 200ms 定时器里循环拉即可。落后超过容量会自动跳到最新，不追历史。
 
 ## 输出端
@@ -66,8 +66,8 @@ xglog::Shutdown();
 
 ## 与其它库的关系
 
-- **XGDL 想记日志时不用联动**：XGDL 保持零日志依赖，由调用方在自己的回调/轮询里打 XGLOG。
-  两个库都遵守「不在工作线程里推动 UI」这条线，串起来不会互相拖慢。
+- **零日志依赖**：本库不依赖任何模块，也不被其它模块依赖。需要日志的地方由调用方在自己的
+  回调/轮询里打 XGLOG，库本身不往工作线程里塞 I/O。
 - 头文件不包含 `windows.h`，只有 `<string>`；调用方工程不会被拖进 Win32 宏污染。
 
 ## 构建

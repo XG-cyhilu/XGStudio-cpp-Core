@@ -18,18 +18,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # XGDL / XGNET both need a *static* libcurl (schannel) that this repo does not ship.
-      # They are excluded here on purpose: the runner would have to build curl + openssl
-      # from source every run, and vcpkg's curl CMake package puts $<LINK_ONLY:...> entries
-      # into its interface, which CMake 4.x rejects while generating install(EXPORT) files.
-      # Local builds cover them (see README: -D XGDL_CURL_DIR + xgdl_demo --selfcheck).
+      # XGNET needs a *static* libcurl (schannel) that this repo does not ship.
+      # It is excluded here on purpose: the runner would have to build curl from
+      # source every run, and vcpkg's curl CMake package puts $<LINK_ONLY:...>
+      # entries into its interface, which CMake 4.x rejects while generating
+      # install(EXPORT) files.
+      # Local builds cover it (see README: -D XGNET_CURL_DIR + xgnet_demo).
       #
       # No -G: the runner image keeps moving (VS 2022 / VS 2026), let CMake pick what exists.
       - name: Configure
         shell: pwsh
         run: |
           cmake -S . -B .build -A x64 `
-            -DCPPLOCLIB_BUILD_DOWNLOAD=OFF `
             -DCPPLOCLIB_BUILD_NET=OFF `
             -DCPPLOCLIB_BUILD_TESTS=ON
 
