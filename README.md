@@ -15,8 +15,9 @@ Apache-2.0 许可与构建约定（C++17、MSVC `/utf-8`、UTF-8 BOM 源码、CM
 | `modLog/` | XGLOG | `XGLOG::xglog` | 异步日志：固定内存环形队列、队列满即丢并计数、分级过滤、文件轮转、控制台着色、UI 轮询拉取 |
 | `modProc/` | XGPROC | `XGPROC::xgproc` | 通用子进程：Job 对象托管整棵进程树、stdout/stderr 按行回收、轮询取行、stdin 写入、超时与退出码、OEM/UTF-8 自动转码 |
 | `modCrypto/` | XGCRYPTO | `XGCRYPTO::xgcrypto` | 摘要计算：MD5/SHA1/SHA256/SHA384/SHA512 的增量与一次性接口、文件哈希、CRC 校验配套的定长比较（CNG 实现） |
-| `modZip/` | XGZIP | `XGZIP::xgzip` | zip 读取、解压与写入：中央目录/ZIP64 解析、自带 inflate（store/fixed/dynamic）、filter 过滤、CRC+size 校验、路径穿越防护、atomic 进度；写入端支持 store / 固定 Huffman deflate、目录条目、`.tmp` 原子提交 |
 | `modFs/` | XGFS | `XGFS::xgfs` | 文件与路径：规范化/拆分、原子写、临时文件、递归遍历（通配过滤）、复制/移动/安全删除 |
+| `modPatch/` | XGPATCH | `XGPATCH::xgpatch` | 二进制差量：内容定义分块（CDC）+ 旧文件块索引，`Make` / `Apply` 流式读写，可变长编码、CRC 校验、`.tmp` 原子落盘 |
+| `modWatch/` | XGWATCH | `XGWATCH::xgwatch` | 目录监控：`ReadDirectoryChangesW` 递归监听、文件名通配/目录前缀过滤、重命名合并、有界事件队列轮询与丢弃计数 |
 | `modCfg/` | XGCFG | `XGCFG::xgcfg` | JSON 值树与配置文件：宽松解析（注释/尾逗号）、保持插入顺序的对象、点路径读写、默认值、原子保存、mtime 变更检测与重载、脏标记与变更回调、深合并、结构体字段双向绑定（`Binder`） |
 | `modThread/` | XGTHREAD | `XGTHREAD::xgthread` | 线程池（future / fire-and-forget / WaitIdle）与主线程调度队列（任意线程 Post、拥有者线程 RunPending） |
 | `modNet/` | XGNET | `XGNET::xgnet` | 同步 HTTP 客户端（libcurl easy + 连接复用）：请求头/体、重定向、超时、代理（含系统代理探测）、状态码与响应头、内置 gunzip、URL/query 编解码、cookie jar；安装时自带静态 libcurl |
@@ -28,6 +29,8 @@ Apache-2.0 许可与构建约定（C++17、MSVC `/utf-8`、UTF-8 BOM 源码、CM
 后续模块在此表登记。
 
 > **XGDL目前已停止维护（已删除）**，如有下载库需要我推荐Zoe（winsoft666/Zoe | MIT）和aria2（aria2/aria2 | GNU GPLv2）。
+
+> **XGZIP 已停止维护（已删除）**：zip/deflate 交给 zlib（zlib License）即可，没必要自己维护一套 inflate/deflate。
 
 ## 依赖
 
@@ -47,8 +50,9 @@ cmake --build .build --config Release
 ```cmake
 add_subdirectory(third_party/cpploclib)
 target_link_libraries(YourApp PRIVATE XGLOG::xglog XGPROC::xgproc
-                                        XGCRYPTO::xgcrypto XGSECURE::xgsecure XGZIP::xgzip
-                                        XGFS::xgfs XGCFG::xgcfg XGTHREAD::xgthread XGNET::xgnet
+                                        XGCRYPTO::xgcrypto XGSECURE::xgsecure
+                                        XGFS::xgfs XGPATCH::xgpatch XGWATCH::xgwatch
+                                        XGCFG::xgcfg XGTHREAD::xgthread XGNET::xgnet
                                         XGSHELL::xgshell XGCRASH::xgcrash XGCORE::xgcore)
 ```
 
@@ -56,8 +60,9 @@ target_link_libraries(YourApp PRIVATE XGLOG::xglog XGPROC::xgproc
 但只要那个聚合头标错了什么，编译代价也是全量的，日常还是按需逐个链更省。
 
 按需关掉不需要的模块：`-DCPPLOCLIB_BUILD_LOG=OFF`、`-DCPPLOCLIB_BUILD_PROC=OFF`、
-`-DCPPLOCLIB_BUILD_CRYPTO=OFF`、`-DCPPLOCLIB_BUILD_SECURE=OFF`、`-DCPPLOCLIB_BUILD_ZIP=OFF`、
-`-DCPPLOCLIB_BUILD_FS=OFF`、`-DCPPLOCLIB_BUILD_CFG=OFF`、`-DCPPLOCLIB_BUILD_THREAD=OFF`、
+`-DCPPLOCLIB_BUILD_CRYPTO=OFF`、`-DCPPLOCLIB_BUILD_SECURE=OFF`、`-DCPPLOCLIB_BUILD_FS=OFF`、
+`-DCPPLOCLIB_BUILD_PATCH=OFF`、`-DCPPLOCLIB_BUILD_WATCH=OFF`、
+`-DCPPLOCLIB_BUILD_CFG=OFF`、`-DCPPLOCLIB_BUILD_THREAD=OFF`、
 `-DCPPLOCLIB_BUILD_NET=OFF`、`-DCPPLOCLIB_BUILD_SHELL=OFF`、`-DCPPLOCLIB_BUILD_CRASH=OFF`、
 `-DCPPLOCLIB_BUILD_CORE=OFF`，或者只加某一个模块：`add_subdirectory(third_party/cpploclib/modSecure)`，效果相同。
 
@@ -79,7 +84,8 @@ ctest --test-dir .build -C Release --output-on-failure
 | `xgt_crypto` | MD5/SHA1/SHA256/SHA512 标准向量、增量==一次性、十六进制往返与非法输入 |
 | `xgt_secure` | Base64/Base64Url 往返、HMAC 已知向量、AES-GCM 密封 + 篡改/AAD/换密钥检测、PBKDF2 确定性 |
 | `xgt_thread` | 线程池 Submit/Post/WaitIdle/关闭、CancelToken 父子关系、MainQueue 执行时机 |
-| `xgt_zip` | CRC32 标准值、store/deflate 双路径写入 + 逐字节回读、目录条目、路径穿越拒绝、解包到磁盘 |
+| `xgt_patch` | 空/小/大文件、插入删除替换混合、补丁远小于原文件、应用后逐字节相等、坏补丁与错旧文件拒绝 |
+| `xgt_watch` | 新增/修改/删除/重命名事件、递归子目录、通配过滤、`Stop` 后线程退出 |
 | `xgt_shell` | `QuoteArg` ↔ `ParseCommandLine` 往返（空格/引号/结尾反斜杠/CJK）、已知文件夹 |
 | `xgt_proc` | stdout/stderr 分路捕获、退出码、环境变量注入、长任务 `Stop()` |
 | `xgt_crash` | 真实 dump 落盘（>4KB）、同秒不覆盖、`PruneDumps` 保留数 |
@@ -87,6 +93,21 @@ ctest --test-dir .build -C Release --output-on-failure
 | `xgt_core` | 聚合头单 TU 编译、版本与模块清单、跨模块 parse→写盘→读回→哈希 |
 
 全部用例**不出网**（网络相关只用 127.0.0.1），可在无外网的 CI 上稳定跑。
+
+### fuzz
+
+`-DCPPLOCLIB_BUILD_FUZZ=ON` 才会编译，默认关闭、不参与安装。三个目标分别打 XGCFG 解析、
+XGNET 的 gzip 解码和 XGPATCH 的补丁解析/应用：
+
+```powershell
+cmake -S . -B .build -DCPPLOCLIB_BUILD_FUZZ=ON -DCPPLOCLIB_BUILD_TESTS=ON
+cmake --build .build --config Release --parallel
+.build\fuzz\Release\xgfuzz_cfg.exe 20000
+```
+
+MSVC 下走内置变异循环，可以当 ctest 冒烟；装了 LLVM 后加 `-DCPPLOCLIB_FUZZ_USE_LIBFUZZER=ON`
+切到 libFuzzer + ASan。CI 编的是 MSVC 冒烟版（XGNET 被排除，所以没有 `xgfuzz_net`）；
+libFuzzer 需要本地装 LLVM。细节见 [fuzz/README.md](fuzz/README.md)。
 
 ## 持续集成
 

@@ -31,6 +31,7 @@ jobs:
         run: |
           cmake -S . -B .build -A x64 `
             -DCPPLOCLIB_BUILD_NET=OFF `
+            -DCPPLOCLIB_BUILD_FUZZ=ON `
             -DCPPLOCLIB_BUILD_TESTS=ON
 
       - name: Build

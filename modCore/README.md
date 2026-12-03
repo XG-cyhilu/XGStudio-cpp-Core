@@ -41,11 +41,11 @@ for (const auto& m : xgcore::Modules()) xglog::Info("module: {}", m);
 
 ## 实测（`xgcore_demo.exe`）
 
-一个 TU 里同时 include 11 个模块头并交叉调用：
+一个 TU 里同时 include 12 个模块头并交叉调用：
 
 ```
-[1] version=1.0.0 (1.0.0) build=Nov 24 2026 09:58:23
-[2] modules=11: xglog xgproc xgcrypto xgzip xgfs xgcfg xgthread xgnet xgsecure xgshell xgcrash
+[1] version=1.0.0 (1.0.0) build=Dec  3 2026 15:49:13
+[2] modules=12: xglog xgproc xgcrypto xgfs xgpatch xgwatch xgcfg xgthread xgnet xgsecure xgshell xgcrash
 [3] parse=1 write=1 read=1 exists=1 name=XGStudio
 [4] base64=WEdTdHVkaW8= knownFolder=1 path=C:\Users\XG\AppData\Local
 done: OK

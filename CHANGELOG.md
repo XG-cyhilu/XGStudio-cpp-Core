@@ -10,6 +10,24 @@
 - **XGDL（`modDownload/`）停止维护并从仓库删除**，连同 `XGDL::xgdl` 目标、`CPPLOCLIB_BUILD_DOWNLOAD`
   选项、`xgt_download_selfcheck` 用例、XGCORE 聚合头里的 `xgdl` 分支，以及各文档中的引用一并移除。
   XGDL目前已停止维护（已删除），如有下载库需要我推荐Zoe（winsoft666/Zoe | MIT）和aria2（aria2/aria2 | GNU GPLv2）。
+- **XGZIP（`modZip/`）停止维护并从仓库删除**，`XGZIP::xgzip` 目标、`CPPLOCLIB_BUILD_ZIP` 选项、
+  `tests/zip/` 用例和文档引用一并移除。XGZIP 已停止维护（已删除）：zip/deflate 交给 zlib（zlib License）即可，
+  没必要自己维护一套 inflate/deflate。
+
+### 新增模块
+
+- **XGPATCH**（`modPatch/`）：二进制差量。内容定义分块（gear 滚动哈希）+ 旧文件 64 位块索引，
+  新文件查表产出 `COPY` / `LITERAL` 操作流；36 字节头带大小与 CRC32，可变长编码，
+  `.xgp.tmp` + `MoveFileEx` 原子落盘，`Inspect` 可只读头预览，`Apply` 校验旧文件大小、越界、总长度与整文件 CRC。
+- **XGWATCH**（`modWatch/`）：目录监控。`ReadDirectoryChangesW` + 一条后台线程 + 有界队列，
+  `Poll` 取事件（新增/删除/修改/重命名，重命名合成带 `oldPath` 的一条）；支持递归、文件/目录开关、
+  文件名通配与路径前缀过滤、缓冲区溢出与队列丢弃计数。
+
+### 新增能力
+
+- **fuzz**（`fuzz/`）：`CPPLOCLIB_BUILD_FUZZ=ON` 时编译三个目标，分别覆盖 XGCFG 解析与 Dump 往返、
+  XGNET 的 gzip 解码、XGPATCH 的补丁解析与应用。MSVC 下用内置变异循环跑（可当 ctest 冒烟），
+  `CPPLOCLIB_FUZZ_USE_LIBFUZZER=ON` + Clang 时切换为 libFuzzer + ASan。默认关闭，CI 不受影响。
 
 ## [1.0.0] — 2026-11-24
 

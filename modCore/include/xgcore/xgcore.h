@@ -44,14 +44,19 @@
 #define XGCORE_HAS_XGCRYPTO 1
 #endif
 
-#if __has_include(<xgzip/xgzip.h>)
-#include <xgzip/xgzip.h>
-#define XGCORE_HAS_XGZIP 1
-#endif
-
 #if __has_include(<xgfs/xgfs.h>)
 #include <xgfs/xgfs.h>
 #define XGCORE_HAS_XGFS 1
+#endif
+
+#if __has_include(<xgpatch/xgpatch.h>)
+#include <xgpatch/xgpatch.h>
+#define XGCORE_HAS_XGPATCH 1
+#endif
+
+#if __has_include(<xgwatch/xgwatch.h>)
+#include <xgwatch/xgwatch.h>
+#define XGCORE_HAS_XGWATCH 1
 #endif
 
 #if __has_include(<xgcfg/xgcfg.h>)

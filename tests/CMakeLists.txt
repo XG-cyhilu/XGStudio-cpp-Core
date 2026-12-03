@@ -35,6 +35,14 @@ if (TARGET XGFS::xgfs)
     xgt_add_test(fs XGFS::xgfs)
 endif()
 
+if (TARGET XGPATCH::xgpatch)
+    xgt_add_test(patch XGPATCH::xgpatch)
+endif()
+
+if (TARGET XGWATCH::xgwatch)
+    xgt_add_test(watch XGWATCH::xgwatch)
+endif()
+
 if (TARGET XGLOG::xglog)
     xgt_add_test(log XGLOG::xglog)
 endif()
@@ -49,10 +57,6 @@ endif()
 
 if (TARGET XGTHREAD::xgthread)
     xgt_add_test(thread XGTHREAD::xgthread)
-endif()
-
-if (TARGET XGZIP::xgzip)
-    xgt_add_test(zip XGZIP::xgzip)
 endif()
 
 if (TARGET XGSHELL::xgshell)

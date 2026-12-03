@@ -14,8 +14,8 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-// 自带 gzip 解码（不链 zlib）。deflate 部分是与 XGZIP 同一套逐位规范 Huffman 解码，
-// 这里单独放一份，保持 modNet 零第三方依赖。
+// 自带 gzip 解码（不链 zlib）。deflate 部分是自带的逐位规范 Huffman 解码，
+// 保持 modNet 零第三方依赖。
 
 #include "gzip.h"
 
