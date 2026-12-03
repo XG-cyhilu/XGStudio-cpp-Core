@@ -22,6 +22,7 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cstdio>
 #include <deque>
 #include <mutex>
 #include <thread>
@@ -37,7 +38,7 @@ void SetErr(std::string* err, const char* what) {
     DWORD e = GetLastError();
     if (e) {
         char buf[64];
-        _snprintf_s(buf, sizeof buf, _TRUNCATE, " (win32=%lu)", static_cast<unsigned long>(e));
+        std::snprintf(buf, sizeof buf, " (win32=%lu)", static_cast<unsigned long>(e));
         *err += buf;
     }
 }

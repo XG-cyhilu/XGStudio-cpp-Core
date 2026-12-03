@@ -26,7 +26,9 @@
 
 #include <thread>
 
+#if defined(_MSC_VER)
 #pragma comment(lib, "ws2_32.lib")
+#endif
 
 namespace {
 

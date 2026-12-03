@@ -1,4 +1,4 @@
-﻿# Copyright 2026 XGstudio
+# Copyright 2026 XGstudio
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -28,6 +28,11 @@ set(XGCRYPTO_VERSION 1.0.0)
 
 option(XGCRYPTO_BUILD_DEMO "Build the XGCRYPTO demo" ON)
 
+if (MINGW)
+    # 静态链 libstdc++/winpthread，避免 PATH 里别的 MinGW DLL 抢先
+    add_link_options(-static)
+endif()
+
 add_library(xgcrypto STATIC src/xgcrypto.cpp)
 add_library(XGCRYPTO::xgcrypto ALIAS xgcrypto)
 
@@ -36,7 +41,11 @@ target_include_directories(xgcrypto PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<INSTALL_INTERFACE:include>)
 target_compile_definitions(xgcrypto PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
-target_compile_options(xgcrypto PRIVATE /utf-8 /W3)
+if (MSVC)
+    target_compile_options(xgcrypto PRIVATE /utf-8 /W3)
+else()
+    target_compile_options(xgcrypto PRIVATE -Wall -Wextra -finput-charset=UTF-8 -fexec-charset=UTF-8)
+endif()
 target_link_libraries(xgcrypto PUBLIC bcrypt)
 set_target_properties(xgcrypto PROPERTIES DEBUG_POSTFIX d)
 
@@ -44,7 +53,11 @@ if (XGCRYPTO_BUILD_DEMO)
     add_executable(xgcrypto_demo demo/main.cpp)
     target_link_libraries(xgcrypto_demo PRIVATE XGCRYPTO::xgcrypto)
     target_compile_definitions(xgcrypto_demo PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
-    target_compile_options(xgcrypto_demo PRIVATE /utf-8 /W3)
+    if (MSVC)
+        target_compile_options(xgcrypto_demo PRIVATE /utf-8 /W3)
+    else()
+        target_compile_options(xgcrypto_demo PRIVATE -Wall -Wextra -finput-charset=UTF-8 -fexec-charset=UTF-8)
+    endif()
 endif()
 
 include(GNUInstallDirs)

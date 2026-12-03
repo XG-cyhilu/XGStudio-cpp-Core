@@ -60,6 +60,11 @@ if (NOT CURL_LIBRARY)
     set(CURL_LIBRARY ${CURL_LIBRARIES})
 endif()
 
+if (MINGW)
+    # 静态链 libstdc++/winpthread，避免 PATH 里别的 MinGW DLL 抢先
+    add_link_options(-static)
+endif()
+
 add_library(xgnet STATIC src/xgnet.cpp src/gzip.cpp)
 add_library(XGNET::xgnet ALIAS xgnet)
 
@@ -69,7 +74,11 @@ target_include_directories(xgnet PUBLIC
     $<INSTALL_INTERFACE:include>
     PRIVATE ${CURL_INCLUDE_DIR})
 target_compile_definitions(xgnet PRIVATE CURL_STATICLIB UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
-target_compile_options(xgnet PRIVATE /utf-8 /W3)
+if (MSVC)
+    target_compile_options(xgnet PRIVATE /utf-8 /W3)
+else()
+    target_compile_options(xgnet PRIVATE -Wall -Wextra -finput-charset=UTF-8 -fexec-charset=UTF-8)
+endif()
 # CURL_LIBRARY 在本地是 .lib 路径、在 vcpkg 下是 CURL::libcurl 目标名。
 # 两种都直接进 PUBLIC 链接（导出时写名字，消费端由 find_dependency(CURL) 解析），
 # 不要包 $<BUILD_INTERFACE>/<INSTALL_INTERFACE>：vcpkg 的 curl 接口里带
@@ -83,7 +92,11 @@ if (XGNET_BUILD_DEMO)
     add_executable(xgnet_demo demo/main.cpp)
     target_link_libraries(xgnet_demo PRIVATE XGNET::xgnet)
     target_compile_definitions(xgnet_demo PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
-    target_compile_options(xgnet_demo PRIVATE /utf-8 /W3)
+    if (MSVC)
+        target_compile_options(xgnet_demo PRIVATE /utf-8 /W3)
+    else()
+        target_compile_options(xgnet_demo PRIVATE -Wall -Wextra -finput-charset=UTF-8 -fexec-charset=UTF-8)
+    endif()
 endif()
 
 include(GNUInstallDirs)

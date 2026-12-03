@@ -22,6 +22,8 @@
 #include <shobjidl.h>
 #include <knownfolders.h>
 
+#include <cwchar>
+#include <iterator>
 #include <map>
 #include <mutex>
 
@@ -30,6 +32,13 @@ namespace xgshell {
 namespace {
 
 constexpr UINT kActivateMsg = WM_APP + 7;
+
+// 等价于 MSVC 的 wcsncpy_s(dst, src, _TRUNCATE)：截断并保证 0 结尾。
+void CopyFixed(wchar_t* dst, size_t cap, const std::wstring& src) {
+    if (cap == 0) return;
+    std::wcsncpy(dst, src.c_str(), cap - 1);
+    dst[cap - 1] = L'\0';
+}
 
 bool RegSetSz(HKEY root, const std::wstring& sub, const std::wstring& name,
               const std::wstring& value) {
@@ -367,7 +376,7 @@ bool TrayIcon::Add(HWND hwnd, void* hicon, const std::wstring& tooltip, unsigned
     nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
     nid.uCallbackMessage = callbackMsg;
     nid.hIcon = (HICON)hicon;
-    wcsncpy_s(nid.szTip, tooltip.c_str(), _TRUNCATE);
+    CopyFixed(nid.szTip, std::size(nid.szTip), tooltip);
     added_ = Shell_NotifyIconW(NIM_ADD, &nid) != FALSE;
     return added_;
 }
@@ -377,7 +386,7 @@ bool TrayIcon::Update(void* hicon, const std::wstring& tooltip) {
     NOTIFYICONDATAW nid = MakeNid(hwnd_, id_);
     nid.uFlags = NIF_ICON | NIF_TIP;
     nid.hIcon = (HICON)hicon;
-    wcsncpy_s(nid.szTip, tooltip.c_str(), _TRUNCATE);
+    CopyFixed(nid.szTip, std::size(nid.szTip), tooltip);
     return Shell_NotifyIconW(NIM_MODIFY, &nid) != FALSE;
 }
 
@@ -386,8 +395,8 @@ bool TrayIcon::ShowBalloon(const std::wstring& title, const std::wstring& text, 
     NOTIFYICONDATAW nid = MakeNid(hwnd_, id_);
     nid.uFlags = NIF_INFO;
     nid.dwInfoFlags = flags ? flags : NIIF_INFO;
-    wcsncpy_s(nid.szInfoTitle, title.c_str(), _TRUNCATE);
-    wcsncpy_s(nid.szInfo, text.c_str(), _TRUNCATE);
+    CopyFixed(nid.szInfoTitle, std::size(nid.szInfoTitle), title);
+    CopyFixed(nid.szInfo, std::size(nid.szInfo), text);
     return Shell_NotifyIconW(NIM_MODIFY, &nid) != FALSE;
 }
 

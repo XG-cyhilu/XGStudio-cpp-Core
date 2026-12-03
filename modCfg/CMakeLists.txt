@@ -1,4 +1,4 @@
-﻿# Copyright 2026 XGstudio
+# Copyright 2026 XGstudio
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -28,6 +28,11 @@ set(XGCFG_VERSION 1.0.0)
 
 option(XGCFG_BUILD_DEMO "Build the XGCFG demo" ON)
 
+if (MINGW)
+    # 静态链 libstdc++/winpthread，避免 PATH 里别的 MinGW DLL 抢先
+    add_link_options(-static)
+endif()
+
 add_library(xgcfg STATIC src/xgcfg.cpp)
 add_library(XGCFG::xgcfg ALIAS xgcfg)
 
@@ -36,14 +41,22 @@ target_include_directories(xgcfg PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<INSTALL_INTERFACE:include>)
 target_compile_definitions(xgcfg PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
-target_compile_options(xgcfg PRIVATE /utf-8 /W3)
+if (MSVC)
+    target_compile_options(xgcfg PRIVATE /utf-8 /W3)
+else()
+    target_compile_options(xgcfg PRIVATE -Wall -Wextra -finput-charset=UTF-8 -fexec-charset=UTF-8)
+endif()
 set_target_properties(xgcfg PROPERTIES DEBUG_POSTFIX d)
 
 if (XGCFG_BUILD_DEMO)
     add_executable(xgcfg_demo demo/main.cpp)
     target_link_libraries(xgcfg_demo PRIVATE XGCFG::xgcfg)
     target_compile_definitions(xgcfg_demo PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
-    target_compile_options(xgcfg_demo PRIVATE /utf-8 /W3)
+    if (MSVC)
+        target_compile_options(xgcfg_demo PRIVATE /utf-8 /W3)
+    else()
+        target_compile_options(xgcfg_demo PRIVATE -Wall -Wextra -finput-charset=UTF-8 -fexec-charset=UTF-8)
+    endif()
 endif()
 
 include(GNUInstallDirs)

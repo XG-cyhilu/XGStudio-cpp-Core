@@ -28,6 +28,11 @@ set(XGSECURE_VERSION 1.0.0)
 
 option(XGSECURE_BUILD_DEMO "Build the XGSECURE demo" ON)
 
+if (MINGW)
+    # 静态链 libstdc++/winpthread，避免 PATH 里别的 MinGW DLL 抢先
+    add_link_options(-static)
+endif()
+
 add_library(xgsecure STATIC src/xgsecure.cpp)
 add_library(XGSECURE::xgsecure ALIAS xgsecure)
 
@@ -36,7 +41,11 @@ target_include_directories(xgsecure PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<INSTALL_INTERFACE:include>)
 target_compile_definitions(xgsecure PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
-target_compile_options(xgsecure PRIVATE /utf-8 /W3)
+if (MSVC)
+    target_compile_options(xgsecure PRIVATE /utf-8 /W3)
+else()
+    target_compile_options(xgsecure PRIVATE -Wall -Wextra -finput-charset=UTF-8 -fexec-charset=UTF-8)
+endif()
 target_link_libraries(xgsecure PUBLIC bcrypt)
 set_target_properties(xgsecure PROPERTIES DEBUG_POSTFIX d)
 
@@ -44,7 +53,11 @@ if (XGSECURE_BUILD_DEMO)
     add_executable(xgsecure_demo demo/main.cpp)
     target_link_libraries(xgsecure_demo PRIVATE XGSECURE::xgsecure)
     target_compile_definitions(xgsecure_demo PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
-    target_compile_options(xgsecure_demo PRIVATE /utf-8 /W3)
+    if (MSVC)
+        target_compile_options(xgsecure_demo PRIVATE /utf-8 /W3)
+    else()
+        target_compile_options(xgsecure_demo PRIVATE -Wall -Wextra -finput-charset=UTF-8 -fexec-charset=UTF-8)
+    endif()
 endif()
 
 include(GNUInstallDirs)

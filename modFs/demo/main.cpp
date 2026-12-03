@@ -103,8 +103,8 @@ int main() {
     bool longOk = xgfs::WriteFileAtomic(deep, std::string("long path"), &err);
     std::string lpText;
     bool longRead = xgfs::ReadFile(deep, lpText, &err);
-    printf("[7] longpath len=%zu prefix=%d write=%d read=%zu\n", lp.size(), (int)lp.rfind(L"\\\\?\\") == 0, (int)longOk,
-           lpText.size());
+    printf("[7] longpath len=%zu prefix=%d write=%d read=%d bytes=%zu\n", lp.size(), (int)lp.rfind(L"\\\\?\\") == 0, (int)longOk,
+           (int)longRead, lpText.size());
 
     // 8) 原子目录替换
     std::wstring a = dir + L"\\stage_a", b = dir + L"\\target_b";

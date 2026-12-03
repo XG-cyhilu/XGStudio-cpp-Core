@@ -1,4 +1,4 @@
-﻿# Copyright 2026 XGstudio
+# Copyright 2026 XGstudio
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -28,6 +28,11 @@ set(XGTHREAD_VERSION 1.0.0)
 
 option(XGTHREAD_BUILD_DEMO "Build the XGTHREAD demo" ON)
 
+if (MINGW)
+    # 静态链 libstdc++/winpthread，避免 PATH 里别的 MinGW DLL 抢先
+    add_link_options(-static)
+endif()
+
 add_library(xgthread STATIC src/xgthread.cpp)
 add_library(XGTHREAD::xgthread ALIAS xgthread)
 
@@ -36,14 +41,22 @@ target_include_directories(xgthread PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<INSTALL_INTERFACE:include>)
 target_compile_definitions(xgthread PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
-target_compile_options(xgthread PRIVATE /utf-8 /W3)
+if (MSVC)
+    target_compile_options(xgthread PRIVATE /utf-8 /W3)
+else()
+    target_compile_options(xgthread PRIVATE -Wall -Wextra -finput-charset=UTF-8 -fexec-charset=UTF-8)
+endif()
 set_target_properties(xgthread PROPERTIES DEBUG_POSTFIX d)
 
 if (XGTHREAD_BUILD_DEMO)
     add_executable(xgthread_demo demo/main.cpp)
     target_link_libraries(xgthread_demo PRIVATE XGTHREAD::xgthread)
     target_compile_definitions(xgthread_demo PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
-    target_compile_options(xgthread_demo PRIVATE /utf-8 /W3)
+    if (MSVC)
+        target_compile_options(xgthread_demo PRIVATE /utf-8 /W3)
+    else()
+        target_compile_options(xgthread_demo PRIVATE -Wall -Wextra -finput-charset=UTF-8 -fexec-charset=UTF-8)
+    endif()
 endif()
 
 include(GNUInstallDirs)

@@ -28,6 +28,9 @@
 - **fuzz**（`fuzz/`）：`CPPLOCLIB_BUILD_FUZZ=ON` 时编译三个目标，分别覆盖 XGCFG 解析与 Dump 往返、
   XGNET 的 gzip 解码、XGPATCH 的补丁解析与应用。MSVC 下用内置变异循环跑（可当 ctest 冒烟），
   `CPPLOCLIB_FUZZ_USE_LIBFUZZER=ON` + Clang 时切换为 libFuzzer + ASan。默认关闭，CI 不受影响。
+- **GCC / MinGW-w64 构建（可选）**：MSVC 仍是默认工具链；新增 GNU 分支的编译选项、`-municode`
+  与可执行文件的 `-static` 链接，测试与 fuzz 冒烟在 GCC 16.2（UCRT/posix）下 14/14 通过。
+  XGNET 仍只走 MSVC（仓库里的静态 libcurl 是 MSVC 产物）。
 
 ## [1.0.0] — 2026-11-24
 

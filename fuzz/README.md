@@ -15,10 +15,11 @@ cmake -S . -B build -A x64 -DCPPLOCLIB_BUILD_FUZZ=ON -DCPPLOCLIB_BUILD_TESTS=ON
 cmake --build build --config Release --parallel
 ```
 
-## MSVC：内置变异循环
+## MSVC / GCC：内置变异循环
 
 没有 libFuzzer 也能跑——`fuzz/fuzz_driver.h` 里有个几百行的变异器（翻位/换字节/插入/删除/复制/截断），
 从种子或语料目录出发跑固定轮数。适合当 ctest 冒烟，也适合在没装 LLVM 的机器上抓崩溃。
+MSVC 和 MinGW-w64 GCC 都能编这套驱动（GCC 下 `-static` 链 libstdc++，不依赖 PATH 里的 DLL）。
 
 ```bat
 build\fuzz\Release\xgfuzz_cfg.exe 20000

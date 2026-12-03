@@ -19,6 +19,7 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <cstdio>
 #include <cstring>
 
 namespace xgfs {
@@ -30,7 +31,7 @@ void SetErr(std::string* err, const char* what) {
     DWORD e = GetLastError();
     if (e) {
         char buf[64];
-        _snprintf_s(buf, sizeof buf, _TRUNCATE, " (win32=%lu)", static_cast<unsigned long>(e));
+        std::snprintf(buf, sizeof buf, " (win32=%lu)", static_cast<unsigned long>(e));
         *err += buf;
     }
 }
@@ -501,7 +502,9 @@ bool CreateTempFile(const std::wstring& dirHint, std::wstring& path, std::string
     if (dirHint.empty()) {
         GetTempPathW(static_cast<DWORD>(std::size(dir)), dir);
     } else {
-        wcsncpy_s(dir, Normalize(dirHint).c_str(), _TRUNCATE);
+        const std::wstring nd = Normalize(dirHint);
+        wcsncpy(dir, nd.c_str(), std::size(dir) - 1);
+        dir[std::size(dir) - 1] = L'\0';
         if (dir[0] == 0) return false;
     }
     wchar_t name[MAX_PATH];

@@ -28,6 +28,11 @@ set(XGPATCH_VERSION 1.0.0)
 
 option(XGPATCH_BUILD_DEMO "Build the XGPATCH demo" ON)
 
+if (MINGW)
+    # 静态链 libstdc++/winpthread，避免 PATH 里别的 MinGW DLL 抢先
+    add_link_options(-static)
+endif()
+
 add_library(xgpatch STATIC src/xgpatch.cpp)
 add_library(XGPATCH::xgpatch ALIAS xgpatch)
 
@@ -36,14 +41,25 @@ target_include_directories(xgpatch PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<INSTALL_INTERFACE:include>)
 target_compile_definitions(xgpatch PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
-target_compile_options(xgpatch PRIVATE /utf-8 /W3)
+if (MSVC)
+    target_compile_options(xgpatch PRIVATE /utf-8 /W3)
+else()
+    target_compile_options(xgpatch PRIVATE -Wall -Wextra -finput-charset=UTF-8 -fexec-charset=UTF-8)
+endif()
 set_target_properties(xgpatch PROPERTIES DEBUG_POSTFIX d)
 
 if (XGPATCH_BUILD_DEMO)
     add_executable(xgpatch_demo demo/main.cpp)
     target_link_libraries(xgpatch_demo PRIVATE XGPATCH::xgpatch)
     target_compile_definitions(xgpatch_demo PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
-    target_compile_options(xgpatch_demo PRIVATE /utf-8 /W3)
+    if (MSVC)
+        target_compile_options(xgpatch_demo PRIVATE /utf-8 /W3)
+    else()
+        target_compile_options(xgpatch_demo PRIVATE -Wall -Wextra -finput-charset=UTF-8 -fexec-charset=UTF-8)
+    endif()
+    if (MINGW)
+        target_link_options(xgpatch_demo PRIVATE -municode)
+    endif()
 endif()
 
 include(GNUInstallDirs)

@@ -203,7 +203,7 @@ private:
     bool Fail(std::string* err) {
         if (err) {
             char buf[160];
-            _snprintf_s(buf, sizeof buf, _TRUNCATE, "json parse error at byte %zu: %s", errPos_, msg_.c_str());
+            std::snprintf(buf, sizeof buf, "json parse error at byte %zu: %s", errPos_, msg_.c_str());
             *err = buf;
         }
         return false;
@@ -523,7 +523,7 @@ void EscapeTo(std::string& out, const std::string& s) {
             default:
                 if (c < 0x20) {
                     char buf[8];
-                    _snprintf_s(buf, sizeof buf, _TRUNCATE, "\\u%04x", c);
+                    std::snprintf(buf, sizeof buf, "\\u%04x", static_cast<unsigned>(c));
                     out += buf;
                 } else {
                     out += static_cast<char>(c);

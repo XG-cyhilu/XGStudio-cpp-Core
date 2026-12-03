@@ -28,6 +28,11 @@ set(XGSHELL_VERSION 1.0.0)
 
 option(XGSHELL_BUILD_DEMO "Build the XGSHELL demo" ON)
 
+if (MINGW)
+    # 静态链 libstdc++/winpthread，避免 PATH 里别的 MinGW DLL 抢先
+    add_link_options(-static)
+endif()
+
 add_library(xgshell STATIC src/xgshell.cpp)
 add_library(XGSHELL::xgshell ALIAS xgshell)
 
@@ -36,7 +41,11 @@ target_include_directories(xgshell PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<INSTALL_INTERFACE:include>)
 target_compile_definitions(xgshell PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
-target_compile_options(xgshell PRIVATE /utf-8 /W3)
+if (MSVC)
+    target_compile_options(xgshell PRIVATE /utf-8 /W3)
+else()
+    target_compile_options(xgshell PRIVATE -Wall -Wextra -finput-charset=UTF-8 -fexec-charset=UTF-8)
+endif()
 target_link_libraries(xgshell PUBLIC shell32 ole32 uuid advapi32 user32)
 set_target_properties(xgshell PROPERTIES DEBUG_POSTFIX d)
 
@@ -44,9 +53,16 @@ if (XGSHELL_BUILD_DEMO)
     add_executable(xgshell_demo demo/main.cpp)
     target_link_libraries(xgshell_demo PRIVATE XGSHELL::xgshell)
     target_compile_definitions(xgshell_demo PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
-    target_compile_options(xgshell_demo PRIVATE /utf-8 /W3)
+    if (MSVC)
+        target_compile_options(xgshell_demo PRIVATE /utf-8 /W3)
+    else()
+        target_compile_options(xgshell_demo PRIVATE -Wall -Wextra -finput-charset=UTF-8 -fexec-charset=UTF-8)
+    endif()
     # 控制台程序也要造窗口，所以按 GUI 子系统链接并自己 AttachConsole
     set_target_properties(xgshell_demo PROPERTIES WIN32_EXECUTABLE FALSE)
+    if (MINGW)
+        target_link_options(xgshell_demo PRIVATE -municode)
+    endif()
 endif()
 
 include(GNUInstallDirs)

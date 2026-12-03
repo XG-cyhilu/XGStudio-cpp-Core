@@ -17,12 +17,21 @@
 # ctest 套件：每个模块一个小 exe，全部只依赖本仓库 + 系统库，可在无网 CI 上跑。
 # 只有目标存在才注册，所以 -DCPPLOCLIB_BUILD_XXX=OFF 后不会因为缺目标而配置失败。
 
+if (MINGW)
+    # 静态链 libstdc++/winpthread，避免 PATH 里别的 MinGW DLL 抢先
+    add_link_options(-static)
+endif()
+
 function(xgt_add_test name module)
     add_executable(xgt_${name} ${name}/main.cpp)
     target_link_libraries(xgt_${name} PRIVATE ${module})
     target_include_directories(xgt_${name} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     target_compile_definitions(xgt_${name} PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
-    target_compile_options(xgt_${name} PRIVATE /utf-8 /W3)
+    if (MSVC)
+        target_compile_options(xgt_${name} PRIVATE /utf-8 /W3)
+    else()
+        target_compile_options(xgt_${name} PRIVATE -Wall -Wextra -finput-charset=UTF-8 -fexec-charset=UTF-8)
+    endif()
     add_test(NAME xgt_${name} COMMAND xgt_${name})
     set_tests_properties(xgt_${name} PROPERTIES TIMEOUT 120)
 endfunction()
@@ -73,6 +82,8 @@ endif()
 
 if (TARGET XGNET::xgnet)
     xgt_add_test(net XGNET::xgnet)
+    # tests/net 里只靠 #pragma comment(lib, "ws2_32.lib")，GCC 不认这个 pragma。
+    target_link_libraries(xgt_net PRIVATE ws2_32)
 endif()
 
 if (TARGET XGCORE::xgcore)

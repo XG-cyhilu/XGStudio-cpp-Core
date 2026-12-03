@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdio>
 #include <cstring>
 #include <functional>
 #include <unordered_map>
@@ -44,7 +45,7 @@ void MsgErr(std::string* err, const char* msg) {
 void WinErr(std::string* err, const char* stage) {
     if (!err) return;
     char buf[96];
-    _snprintf_s(buf, sizeof buf, _TRUNCATE, "%s (win32=%lu)", stage, static_cast<unsigned long>(GetLastError()));
+    std::snprintf(buf, sizeof buf, "%s (win32=%lu)", stage, static_cast<unsigned long>(GetLastError()));
     *err = buf;
 }
 

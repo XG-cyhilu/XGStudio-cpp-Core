@@ -491,7 +491,7 @@ void VLogf(Level lv, const char* file, int line, const char* fmt, va_list ap) {
         big.resize(cap);
         scratch = big.data();
     }
-    _vsnprintf_s(scratch, cap, _TRUNCATE, fmt, ap);
+    std::vsnprintf(scratch, cap, fmt, ap);
 
     if (!g_async) {
         std::lock_guard<std::mutex> sl(g_sinkMu);

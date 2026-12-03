@@ -31,6 +31,11 @@ set(XGCORE_VERSION 1.0.0)
 
 option(XGCORE_BUILD_DEMO "Build the XGCORE demo" ON)
 
+if (MINGW)
+    # 静态链 libstdc++/winpthread，避免 PATH 里别的 MinGW DLL 抢先
+    add_link_options(-static)
+endif()
+
 add_library(xgcore STATIC src/xgcore.cpp)
 add_library(XGCORE::xgcore ALIAS xgcore)
 
@@ -39,7 +44,11 @@ target_include_directories(xgcore PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<INSTALL_INTERFACE:include>)
 target_compile_definitions(xgcore PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
-target_compile_options(xgcore PRIVATE /utf-8 /W3)
+if (MSVC)
+    target_compile_options(xgcore PRIVATE /utf-8 /W3)
+else()
+    target_compile_options(xgcore PRIVATE -Wall -Wextra -finput-charset=UTF-8 -fexec-charset=UTF-8)
+endif()
 set_target_properties(xgcore PROPERTIES DEBUG_POSTFIX d)
 
 set(_xgcore_modules "")
@@ -65,7 +74,11 @@ if (XGCORE_BUILD_DEMO)
     add_executable(xgcore_demo demo/main.cpp)
     target_link_libraries(xgcore_demo PRIVATE XGCORE::xgcore)
     target_compile_definitions(xgcore_demo PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
-    target_compile_options(xgcore_demo PRIVATE /utf-8 /W3)
+    if (MSVC)
+        target_compile_options(xgcore_demo PRIVATE /utf-8 /W3)
+    else()
+        target_compile_options(xgcore_demo PRIVATE -Wall -Wextra -finput-charset=UTF-8 -fexec-charset=UTF-8)
+    endif()
 endif()
 
 include(GNUInstallDirs)

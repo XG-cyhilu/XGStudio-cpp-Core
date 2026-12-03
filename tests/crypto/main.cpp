@@ -1,4 +1,4 @@
-// Copyright 2026 XGstudio
+﻿// Copyright 2026 XGstudio
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -59,7 +59,7 @@ int main() {
     std::wstring dir = xgt::TempDir(L"crypto");
     std::wstring path = dir + L"\\abc.bin";
     {
-        std::ofstream f(path, std::ios::binary);
+        std::ofstream f(std::filesystem::path(path), std::ios::binary);
         f.write(abc, 3);
     }
     XGT_CHECK(xgcrypto::HashFile(Alg::Sha256, path) == xgcrypto::Hash(Alg::Sha256, abc, 3));

@@ -28,6 +28,11 @@ set(XGCRASH_VERSION 1.0.0)
 
 option(XGCRASH_BUILD_DEMO "Build the XGCRASH demo" ON)
 
+if (MINGW)
+    # 静态链 libstdc++/winpthread，避免 PATH 里别的 MinGW DLL 抢先
+    add_link_options(-static)
+endif()
+
 add_library(xgcrash STATIC src/xgcrash.cpp)
 add_library(XGCRASH::xgcrash ALIAS xgcrash)
 
@@ -36,7 +41,11 @@ target_include_directories(xgcrash PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<INSTALL_INTERFACE:include>)
 target_compile_definitions(xgcrash PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
-target_compile_options(xgcrash PRIVATE /utf-8 /W3)
+if (MSVC)
+    target_compile_options(xgcrash PRIVATE /utf-8 /W3)
+else()
+    target_compile_options(xgcrash PRIVATE -Wall -Wextra -finput-charset=UTF-8 -fexec-charset=UTF-8)
+endif()
 target_link_libraries(xgcrash PUBLIC dbghelp ole32 shell32)
 set_target_properties(xgcrash PROPERTIES DEBUG_POSTFIX d)
 
@@ -44,7 +53,14 @@ if (XGCRASH_BUILD_DEMO)
     add_executable(xgcrash_demo demo/main.cpp)
     target_link_libraries(xgcrash_demo PRIVATE XGCRASH::xgcrash)
     target_compile_definitions(xgcrash_demo PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
-    target_compile_options(xgcrash_demo PRIVATE /utf-8 /W3)
+    if (MSVC)
+        target_compile_options(xgcrash_demo PRIVATE /utf-8 /W3)
+    else()
+        target_compile_options(xgcrash_demo PRIVATE -Wall -Wextra -finput-charset=UTF-8 -fexec-charset=UTF-8)
+    endif()
+    if (MINGW)
+        target_link_options(xgcrash_demo PRIVATE -municode)
+    endif()
 endif()
 
 include(GNUInstallDirs)

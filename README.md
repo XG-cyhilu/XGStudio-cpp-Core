@@ -45,6 +45,24 @@ cmake -S . -B .build -G "Visual Studio 17 2022" -A x64 `
 cmake --build .build --config Release
 ```
 
+### GCC / MinGW-w64（可选，跨平台校验）
+
+默认工具链仍是 MSVC（Visual Studio 生成器 + CI）。装了 MinGW-w64 GCC（UCRT 或 MSVCRT，
+posix 线程）后，可以另开一个构建目录做交叉验证：
+
+```powershell
+cmake -S . -B .build-gcc -G Ninja -DCMAKE_BUILD_TYPE=Release `
+  -DCMAKE_CXX_COMPILER=g++ -DCPPLOCLIB_BUILD_TESTS=ON -DCPPLOCLIB_BUILD_FUZZ=ON `
+  -DCPPLOCLIB_BUILD_NET=OFF
+cmake --build .build-gcc --parallel
+ctest --test-dir .build-gcc --output-on-failure
+```
+
+- 所有可执行文件按 `-static` 链接 libstdc++/libwinpthread，不依赖 PATH 里的 MinGW DLL。
+- XGNET 暂不在 GCC 下构建：仓库里的静态 libcurl 是 MSVC 产物，GCC 需要另备一份
+  `libcurl.a`（同样开 schannel），其余模块不受影响。
+- `wmain` 的 demo 在 GCC 下用 `-municode`，源码不需要改。
+
 ## 集成
 
 ```cmake

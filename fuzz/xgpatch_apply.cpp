@@ -48,7 +48,7 @@ Env& GetEnv() {
         e.oldPath = e.dir + L"\\old.bin";
         e.patchPath = e.dir + L"\\cur.xgp";
         e.outPath = e.dir + L"\\out.bin";
-        std::ofstream f(e.oldPath, std::ios::binary | std::ios::trunc);
+        std::ofstream f(std::filesystem::path(e.oldPath), std::ios::binary | std::ios::trunc);
         for (int i = 0; i < 4096; ++i) f.put(static_cast<char>((i * 37 + 11) % 251));
         return e;
     }();
@@ -60,7 +60,7 @@ int One(const uint8_t* data, size_t size) {
     Env& e = GetEnv();
 
     {
-        std::ofstream f(e.patchPath, std::ios::binary | std::ios::trunc);
+        std::ofstream f(std::filesystem::path(e.patchPath), std::ios::binary | std::ios::trunc);
         f.write(reinterpret_cast<const char*>(data), static_cast<std::streamsize>(size));
     }
 
@@ -93,7 +93,7 @@ int main(int argc, char** argv) {
     // 先用真实 Make 产一份补丁当种子，让变异从合法结构开始。
     std::wstring newPath = e.dir + L"\\new.bin";
     {
-        std::ofstream f(newPath, std::ios::binary | std::ios::trunc);
+        std::ofstream f(std::filesystem::path(newPath), std::ios::binary | std::ios::trunc);
         for (int i = 0; i < 5000; ++i) {
             if (i >= 1500 && i < 1600) continue;  // 删一段
             f.put(static_cast<char>((i * 37 + 11) % 251));
@@ -106,7 +106,7 @@ int main(int argc, char** argv) {
     xgpatch::Make(e.oldPath, newPath, seedPatch, xgpatch::MakeOptions{}, nullptr, nullptr, nullptr);
 
     std::vector<std::vector<uint8_t>> seeds;
-    std::ifstream f(seedPatch, std::ios::binary);
+    std::ifstream f(std::filesystem::path(seedPatch), std::ios::binary);
     std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
     if (!bytes.empty()) seeds.push_back(std::move(bytes));
 

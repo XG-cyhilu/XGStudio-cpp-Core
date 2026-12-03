@@ -28,6 +28,11 @@ set(XGWATCH_VERSION 1.0.0)
 
 option(XGWATCH_BUILD_DEMO "Build the XGWATCH demo" ON)
 
+if (MINGW)
+    # 静态链 libstdc++/winpthread，避免 PATH 里别的 MinGW DLL 抢先
+    add_link_options(-static)
+endif()
+
 add_library(xgwatch STATIC src/xgwatch.cpp)
 add_library(XGWATCH::xgwatch ALIAS xgwatch)
 
@@ -36,14 +41,25 @@ target_include_directories(xgwatch PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<INSTALL_INTERFACE:include>)
 target_compile_definitions(xgwatch PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
-target_compile_options(xgwatch PRIVATE /utf-8 /W3)
+if (MSVC)
+    target_compile_options(xgwatch PRIVATE /utf-8 /W3)
+else()
+    target_compile_options(xgwatch PRIVATE -Wall -Wextra -finput-charset=UTF-8 -fexec-charset=UTF-8)
+endif()
 set_target_properties(xgwatch PROPERTIES DEBUG_POSTFIX d)
 
 if (XGWATCH_BUILD_DEMO)
     add_executable(xgwatch_demo demo/main.cpp)
     target_link_libraries(xgwatch_demo PRIVATE XGWATCH::xgwatch)
     target_compile_definitions(xgwatch_demo PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
-    target_compile_options(xgwatch_demo PRIVATE /utf-8 /W3)
+    if (MSVC)
+        target_compile_options(xgwatch_demo PRIVATE /utf-8 /W3)
+    else()
+        target_compile_options(xgwatch_demo PRIVATE -Wall -Wextra -finput-charset=UTF-8 -fexec-charset=UTF-8)
+    endif()
+    if (MINGW)
+        target_link_options(xgwatch_demo PRIVATE -municode)
+    endif()
 endif()
 
 include(GNUInstallDirs)

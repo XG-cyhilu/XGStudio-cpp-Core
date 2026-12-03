@@ -36,7 +36,7 @@ bool EndsWith(const std::wstring& s, const std::wstring& tail) {
 }
 
 void Touch(const std::wstring& path, const char* text) {
-    std::ofstream f(path, std::ios::binary | std::ios::trunc);
+    std::ofstream f(std::filesystem::path(path), std::ios::binary | std::ios::trunc);
     f << text;
 }
 
@@ -84,7 +84,7 @@ int main() {
     }));
 
     {
-        std::ofstream f(a, std::ios::binary | std::ios::app);
+        std::ofstream f(std::filesystem::path(a), std::ios::binary | std::ios::app);
         f << "two";
     }
     XGT_CHECK(WaitFor(w, [&](const xgwatch::Event& e) {
