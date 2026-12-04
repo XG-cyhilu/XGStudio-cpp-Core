@@ -44,6 +44,7 @@ if (client.Get("https://registry.npmmirror.com/typescript/latest", res) && res.I
 | `proxy` | 空 | 例如 `http://127.0.0.1:7890`；空且 `useSystemProxy` 时读系统设置 |
 | `useSystemProxy` | true | 读 HKCU Internet 设置里的 ProxyEnable / ProxyServer |
 | `acceptGzip` | true | 发 `Accept-Encoding: gzip`，响应由本库 gunzip（CRC + ISIZE 校验） |
+| `maxDecompressedBytes` | 64 MB | gzip 解压结果上限，超出即请求失败；`0` = 不限 |
 | `cookieFile` | 空 | 该请求单独使用的 cookie jar 文件；空则用 `Client::SetCookieFile` 设的 |
 | `userAgent` | `XGNet/1.0` | |
 
@@ -82,6 +83,8 @@ cookie 引擎是内存表 + 文件落盘：一个 `Client` 内跨请求共享，
 - 这份静态 libcurl 没链 zlib，自己不会解压。所以 `acceptGzip`（默认开）时由库发 `Accept-Encoding: gzip`，
   收到 `Content-Encoding: gzip` 后用**内置 gunzip**（逐位规范 Huffman + 32KB 窗口，校验 CRC32 与 ISIZE）
   解出明文，`Response::decompressed` 标记是否解过。`br` / `zstd` 不声明也就不可能收到。
+- 解压有上限：`Request::maxDecompressedBytes` 默认 64 MB，超过就立即失败并清空结果，
+  防的是 HTTP 响应里的压缩炸弹；确实是超大响应时显式调大或设 0（不限）。
 - cookie 引擎在 `easy_reset` 后会保留（curl 的 cookie 表是句柄级的），这也是 `Client` 复用同一 handle 的原因之一。
 
 ## 实测（`xgnet_demo.exe`）

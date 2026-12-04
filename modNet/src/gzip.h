@@ -23,7 +23,9 @@ namespace xgnet {
 namespace detail {
 
 // 解开一个完整 gzip 流（含头尾），校验 CRC32 与 ISIZE。
-bool Gunzip(const std::string& in, std::string& out, std::string& err);
+// maxOutBytes：解压结果上限，超出立即失败（防压缩炸弹）；0 = 不限。
+bool Gunzip(const std::string& in, std::string& out, std::string& err,
+            uint64_t maxOutBytes = 64ull << 20);
 
 } // namespace detail
 } // namespace xgnet

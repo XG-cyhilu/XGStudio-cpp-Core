@@ -41,7 +41,8 @@ struct Request {
     bool verifyPeer = true;                                 // 关掉等于不校验证书，只给调试用
     std::string proxy;                                      // 空 = 按 useSystemProxy 决定
     bool useSystemProxy = true;                             // proxy 为空时读 Windows Internet 设置
-    bool acceptGzip = true;                                 // 发 Accept-Encoding 并让 curl 自动解压
+    bool acceptGzip = true;                                 // 发 Accept-Encoding，响应由本库 gunzip（带上限）
+    uint64_t maxDecompressedBytes = 64ull << 20;            // gzip 解压后上限，超出即失败；0 = 不限
     std::string cookieFile;                                 // 非空 = 读写该文本 cookie jar（Netscape 格式）
     std::string userAgent = "XGNet/1.0";
 

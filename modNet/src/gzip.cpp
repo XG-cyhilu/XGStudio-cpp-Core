@@ -141,9 +141,13 @@ int Decode(BitReader& br, const Huffman& h) {
 
 class Output {
 public:
-    explicit Output(std::string& out) : out_(out) {}
+    Output(std::string& out, uint64_t limit) : out_(out), limit_(limit) {}
 
     bool Put(uint8_t b) {
+        if (limit_ && out_.size() >= limit_) {
+            overflow_ = true;
+            return false;
+        }
         win_[wpos_] = b;
         wpos_ = (wpos_ + 1) & 32767;
         out_.push_back((char)b);
@@ -151,12 +155,18 @@ public:
     }
 
     bool CopyBack(int dist, int len) {
-        for (int i = 0; i < len; ++i) Put(win_[(wpos_ + 32768 - dist) & 32767]);
+        for (int i = 0; i < len; ++i) {
+            if (!Put(win_[(wpos_ + 32768 - dist) & 32767])) return false;
+        }
         return true;
     }
 
+    bool Overflowed() const { return overflow_; }
+
 private:
     std::string& out_;
+    uint64_t limit_ = 0;
+    bool overflow_ = false;
     uint8_t win_[32768] = {};
     uint32_t wpos_ = 0;
 };
@@ -169,7 +179,7 @@ bool ReadStored(BitReader& br, Output& out) {
     for (uint32_t i = 0; i < len; ++i) {
         uint32_t b = 0;
         if (!br.Get(8, b)) return false;
-        out.Put((uint8_t)b);
+        if (!out.Put((uint8_t)b)) return false;
     }
     return true;
 }
@@ -179,7 +189,7 @@ bool ReadHuffman(BitReader& br, Output& out, const Huffman& lit, const Huffman& 
         int sym = Decode(br, lit);
         if (sym < 0) return false;
         if (sym < 256) {
-            out.Put((uint8_t)sym);
+            if (!out.Put((uint8_t)sym)) return false;
         } else if (sym == 256) {
             return true;
         } else {
@@ -189,7 +199,7 @@ bool ReadHuffman(BitReader& br, Output& out, const Huffman& lit, const Huffman& 
             int dsym = Decode(br, dist);
             if (dsym < 0 || dsym >= 30) return false;
             int d = kDistBase[dsym] + (int)br.GetUnchecked(kDistExtra[dsym]);
-            out.CopyBack(d, len);
+            if (!out.CopyBack(d, len)) return false;
         }
     }
 }
@@ -242,10 +252,11 @@ bool ReadDynamic(BitReader& br, Output& out, std::string& err) {
     return ReadHuffman(br, out, lit, dist);
 }
 
-bool InflateRaw(const uint8_t* data, size_t len, std::string& out, std::string& err) {
+bool InflateRaw(const uint8_t* data, size_t len, std::string& out, std::string& err,
+                uint64_t maxOutBytes) {
     BufSource src(data, len);
     BitReader br(src);
-    Output sink(out);
+    Output sink(out, maxOutBytes);
     while (true) {
         uint32_t last = 0, type = 0;
         if (!br.Get(1, last) || !br.Get(2, type)) { err = "truncated deflate header"; return false; }
@@ -268,6 +279,11 @@ bool InflateRaw(const uint8_t* data, size_t len, std::string& out, std::string& 
         default: err = "invalid block type"; return false;
         }
         if (!ok) {
+            if (sink.Overflowed()) {
+                err = "decompressed size exceeds limit";
+                out.clear();
+                return false;
+            }
             if (err.empty()) err = "inflate failed";
             return false;
         }
@@ -298,7 +314,7 @@ uint32_t Rd32(const uint8_t* p) {
 
 } // namespace
 
-bool Gunzip(const std::string& in, std::string& out, std::string& err) {
+bool Gunzip(const std::string& in, std::string& out, std::string& err, uint64_t maxOutBytes) {
     out.clear();
     const uint8_t* p = reinterpret_cast<const uint8_t*>(in.data());
     size_t n = in.size();
@@ -325,7 +341,7 @@ bool Gunzip(const std::string& in, std::string& out, std::string& err) {
     if (pos + 8 > n) { err = "truncated gzip trailer"; return false; }
 
     size_t dataLen = n - pos - 8;
-    if (!InflateRaw(p + pos, dataLen, out, err)) return false;
+    if (!InflateRaw(p + pos, dataLen, out, err, maxOutBytes)) return false;
 
     uint32_t wantCrc = Rd32(p + n - 8);
     uint32_t wantSize = Rd32(p + n - 4);

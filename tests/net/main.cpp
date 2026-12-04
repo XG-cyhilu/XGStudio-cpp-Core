@@ -1,4 +1,4 @@
-// Copyright 2026 XGstudio
+﻿// Copyright 2026 XGstudio
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -129,6 +129,53 @@ int main() {
         std::string ct;
         XGT_CHECK(r.Header("content-type", ct) && ct == "text/plain");
         srv.Stop();
+    }
+
+    // ---- gzip bomb is rejected by maxDecompressedBytes ----
+    {
+        // 161 字节的 gzip，解开是 128 KB 的 0；故意压得很小，验证上限先于内存分配生效。
+        static const char kBomb[] =
+            "\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\x0a\xed\xc1"
+            "\x31\x01\x00\x00\x00\xc2\xa0\xf5\x4f\xed\x61\x0d"
+            "\xa0\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
+            "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
+            "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
+            "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
+            "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
+            "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
+            "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
+            "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
+            "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
+            "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
+            "\x00\x00\x00\x00\x00\x00\x00\x00\x6e\xcd\xcd\xe8"
+            "\x7e\x00\x00\x02\x00";
+        std::string gz(kBomb, sizeof kBomb - 1);
+        std::string resp = "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: " +
+                           std::to_string(gz.size()) + "\r\n\r\n" + gz;
+
+        LoopServer srv;
+        XGT_CHECK(srv.Start(resp));
+        xgnet::Client cli;
+        xgnet::Request req;
+        req.url = srv.Url("/bomb");
+        req.maxDecompressedBytes = 64 * 1024;
+        xgnet::Response r;
+        XGT_CHECK(!cli.Perform(req, r));
+        XGT_CHECK(r.error.find("exceeds") != std::string::npos);
+        XGT_CHECK(!r.decompressed);
+
+        // 上限 0 = 不限；默认 64 MB 也足够容纳这条 128 KB 的结果。
+        // 两个 LoopServer 都等到最后再 Stop：Stop 里的 WSACleanup 会让同一进程里后续的
+        // libcurl 连接拿到失效的 Winsock，测试里没必要反复初始/清理。
+        LoopServer srv2;
+        XGT_CHECK(srv2.Start(resp));
+        xgnet::Client cli2;
+        xgnet::Response r2;
+        XGT_CHECK(cli2.Get(srv2.Url("/gzip"), r2, 5000));
+        XGT_CHECK(r2.decompressed);
+        XGT_CHECK(r2.body.size() == 128 * 1024);
+        srv.Stop();
+        srv2.Stop();
     }
 
     // ---- proxy probe must not crash regardless of machine settings ----

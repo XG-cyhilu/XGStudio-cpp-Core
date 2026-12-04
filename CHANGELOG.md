@@ -32,6 +32,12 @@
   与可执行文件的 `-static` 链接，测试与 fuzz 冒烟在 GCC 16.2（UCRT/posix）下 14/14 通过。
   XGNET 仍只走 MSVC（仓库里的静态 libcurl 是 MSVC 产物）。
 
+### 修复
+
+- **XGNET 压缩炸弹防护**：`Request::maxDecompressedBytes`（默认 64 MB，`0` = 不限）限制 gunzip
+  的输出量，超过立即失败并清空结果；`tests/net` 增加“161 字节 gzip 解出 128 KB”的拒绝用例，
+  以及默认上限下正常解压的对照。
+
 ## [1.0.0] — 2026-11-24
 
 首个完整的聚合版本。12 个模块 + 聚合头，全部独立可构建、独立可 `find_package`。

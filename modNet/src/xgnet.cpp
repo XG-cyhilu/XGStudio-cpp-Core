@@ -229,7 +229,7 @@ bool Client::Perform(const Request& req, Response& res) {
         for (auto& c : lower) c = (char)::tolower((unsigned char)c);
         if (lower.find("gzip") != std::string::npos) {
             std::string plain, gerr;
-            if (!detail::Gunzip(res.body, plain, gerr)) {
+            if (!detail::Gunzip(res.body, plain, gerr, req.maxDecompressedBytes)) {
                 res.error = "gzip decode failed: " + gerr;
                 res.received = res.body.size();
                 return false;
