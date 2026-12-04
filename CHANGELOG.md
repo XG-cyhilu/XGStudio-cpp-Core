@@ -31,6 +31,9 @@
 - **GCC / MinGW-w64 构建（可选）**：MSVC 仍是默认工具链；新增 GNU 分支的编译选项、`-municode`
   与可执行文件的 `-static` 链接，测试与 fuzz 冒烟在 GCC 16.2（UCRT/posix）下 14/14 通过。
   XGNET 仍只走 MSVC（仓库里的静态 libcurl 是 MSVC 产物）。
+- **bench**（`bench/`）：`CPPLOCLIB_BUILD_BENCH=ON` 时编两个手工基准——`xgbench_patch`
+  输出补丁比例与 Make/Apply 吞吐，`xgbench_watch` 压递归监听的 Added 延迟与溢出计数。
+  默认关闭，不进 ctest。
 
 ### 修复
 

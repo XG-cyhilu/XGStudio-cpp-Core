@@ -43,6 +43,7 @@ option(CPPLOCLIB_BUILD_CORE "Build the XGCORE umbrella header / version module" 
 option(CPPLOCLIB_BUILD_DEMOS "Build module demos" ON)
 option(CPPLOCLIB_BUILD_TESTS "Register the ctest suites" OFF)
 option(CPPLOCLIB_BUILD_FUZZ "Build the fuzz targets (not installed)" OFF)
+option(CPPLOCLIB_BUILD_BENCH "Build the benchmark targets (not installed)" OFF)
 
 if (CPPLOCLIB_BUILD_LOG)
     set(XGLOG_BUILD_DEMO ${CPPLOCLIB_BUILD_DEMOS} CACHE BOOL "" FORCE)
@@ -119,4 +120,9 @@ endif()
 # fuzz 目标（默认关闭，不参与安装）
 if (CPPLOCLIB_BUILD_FUZZ)
     add_subdirectory(fuzz)
+endif()
+
+# 基准程序（默认关闭，不参与安装）
+if (CPPLOCLIB_BUILD_BENCH)
+    add_subdirectory(bench)
 endif()

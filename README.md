@@ -3,7 +3,7 @@
 XGstudio 的 C++ 公共组件聚合库（本地目录名仍为 `cpploclib`）。每个子目录是一个可以单独拿走、单独构建的库，共享同一套
 Apache-2.0 许可与构建约定（C++17、MSVC `/utf-8`、UTF-8 BOM 源码、CMake `find_package` 导出）。
 
-当前版本 **1.0.0**，改动按时间记录在 [CHANGELOG.md](CHANGELOG.md)。
+当前版本 **1.0.0 Beta**，尚未正式发布，接口仍可能随反馈调整；改动按时间记录在 [CHANGELOG.md](CHANGELOG.md)。
 
 主要用于 [Void Craft Launcher](https://github.com/XG-cyhilu/Void-Craft-Launcher--VCL) 及其生态，
 但模块之间互不依赖，也可以在任何 Windows C++17 工程里直接用。
@@ -126,6 +126,19 @@ cmake --build .build --config Release --parallel
 MSVC 下走内置变异循环，可以当 ctest 冒烟；装了 LLVM 后加 `-DCPPLOCLIB_FUZZ_USE_LIBFUZZER=ON`
 切到 libFuzzer + ASan。CI 编的是 MSVC 冒烟版（XGNET 被排除，所以没有 `xgfuzz_net`）；
 libFuzzer 需要本地装 LLVM。细节见 [fuzz/README.md](fuzz/README.md)。
+
+### 基准（可选）
+
+`-DCPPLOCLIB_BUILD_BENCH=ON` 才编，默认关闭、不参与安装：
+
+```powershell
+.build\bench\Release\xgbench_patch.exe 32 3    # 补丁比例 + Make/Apply 吞吐
+.build\bench\Release\xgbench_watch.exe 2000    # 递归监听 2000 个新文件
+```
+
+本机（SATA3 + Defender）实测 32 MB 合成数据：补丁 2.1%，`Make` 约 20–27 MB/s、`Apply` 约 50–75 MB/s
+（3 轮取最快，负载不同会飘）；1000 个文件的 Added 事件 62 ms 收齐（建文件本身约 5 秒）。
+数字随机器变化，不当承诺；方法见 [bench/README.md](bench/README.md)。
 
 ## 持续集成
 
