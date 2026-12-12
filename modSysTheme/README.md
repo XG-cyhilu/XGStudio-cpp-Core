@@ -16,10 +16,30 @@ for (const auto& m : s.monitors)
     printf("%ls %dx%d dpi=%u scale=%.2f%s\n", m.device.c_str(), m.bounds.Width(),
            m.bounds.Height(), m.dpi, m.scale, m.primary ? " primary" : "");
 
-// 主题一变就重新取色（回调在监视线程上）
+// 主题一变就重新取色：回调直接把新快照给你，不用再 GetSnapshot 一次
+// （回调在监视线程上跑，转到 UI 线程用 MainQueue/PostMessage 自己接一下）
 xgsystheme::ThemeWatcher watcher;
-watcher.Start([&] { ApplyPalette(xgsystheme::GetSnapshot()); });
+watcher.Start([](const xgsystheme::Snapshot& s) { ApplyPalette(s); });
+
+watcher.RequestRefresh();   // 需要立刻重读一次时手动催（比如刚被别的窗口挡回来）
 ```
+
+## 变化通知
+
+`ThemeWatcher` 不去轮询注册表，而是在自己的线程上建一个**不显示的顶层窗口**听系统广播：
+
+| 消息 | 触发场景 |
+| --- | --- |
+| `WM_SETTINGCHANGE`（`ImmersiveColorSet` 或空） | 深/浅色、透明效果、强调色切换 |
+| `WM_DWMCOLORIZATIONCOLORCHANGED` | DWM 取色变了 |
+| `WM_THEMECHANGED` / `WM_SYSCOLORCHANGE` | 经典主题、系统颜色 |
+| `WM_DISPLAYCHANGE` | 分辨率、显示器插拔 |
+| `WM_POWERBROADCAST`（只认 `PBT_APMPOWERSTATUSCHANGE`） | 插拔电源、电量档位变化 |
+
+一次切换会连着来好几条消息，内部统一走 150 ms 防抖定时器，一次变化只回调一次。
+
+`RequestRefresh()` 是手动催一次；它走的是自己的窗口消息，**不是** `WM_SETTINGCHANGE`——
+后者是"只能同步发送"的系统消息，`PostMessageW` 会返回 `ERROR_MESSAGE_SYNC_ONLY`。
 
 ## 取值来源
 
@@ -43,7 +63,9 @@ watcher.Start([&] { ApplyPalette(xgsystheme::GetSnapshot()); });
   先 `EnablePerMonitorDpi()`（或清单里声明 per-monitor v2）再取。
 - `apps` / `system` 有可能不一致——"应用用深色、系统用浅色"是合法的用户配置。
 - `AccentColor` 的 alpha 分量不是"不透明度"，Windows 只是把 `0xCC`/`0xFF` 随手写进去；比较色值只看 rgb。
-- `ThemeWatcher` 盯的是注册表变化（个性化 + DWM 两个键），**不**覆盖分辨率/显示器插拔/电源状态变化；
-  那类变化要自己听 `WM_DISPLAYCHANGE` 与 `WM_POWERBROADCAST`。
-- 主题切换会连着写多个值，监听内部有 150 ms 等待，一次变化只回调一次。
+- 监听窗口必须是**不带 `WS_VISIBLE` 的顶层窗口**：消息专用窗口（`HWND_MESSAGE`）收不到广播。
+  任何隐藏都不影响收消息，但用 `HWND_MESSAGE` 父窗口就会收不到。
+- 停止用 `PostMessageW` 发给窗口（`WM_APP + 0x5E`）；线程消息（`PostThreadMessage`）不会进
+  `DispatchMessage`，窗口过程拿不到。
+- 回调在监视线程上执行，做耗时的重绘请自己转到 UI 线程，别在里面等锁。
 - 电池信息走 `GetSystemPowerStatus`：台式机上 `present = false`、`percent = -1`。

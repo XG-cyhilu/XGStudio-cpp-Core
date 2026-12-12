@@ -82,18 +82,32 @@ int main() {
     // 窗口缩放：传空句柄退回系统缩放
     XGT_CHECK(xgsystheme::ScaleForWindow(nullptr) == xgsystheme::SystemScale());
 
-    // 监视线程：起得来、停得掉、Stop 之后不再 Running
+    // 监视窗口：起来、能手动催一次、能停掉
     {
         xgsystheme::ThemeWatcher watcher;
-        std::atomic<int> hits{0};
         XGT_CHECK(!watcher.Start(nullptr));
-        XGT_CHECK(watcher.Start([&] { ++hits; }));
+
+        std::atomic<int> hits{0};
+        std::atomic<bool> snapshotOk{false};
+        XGT_CHECK(watcher.Start([&](const xgsystheme::Snapshot& s) {
+            ++hits;
+            if (s.systemDpi >= 72 && !s.monitors.empty()) snapshotOk = true;
+        }));
         XGT_CHECK(watcher.Running());
-        // 不主动改主题，只确认线程活着（回调 0 次也算正常）
-        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+
+        watcher.RequestRefresh();
+        for (int i = 0; i < 40 && hits.load() == 0; ++i) Sleep(50);
+        XGT_CHECK(hits.load() >= 1);
+        XGT_CHECK(snapshotOk.load());
+
+        // 系统广播也走一遍（CI 上不保证有人转发，只确认不会崩）
+        DWORD_PTR ignored = 0;
+        SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, 0,
+                            reinterpret_cast<LPARAM>(L"ImmersiveColorSet"), SMTO_ABORTIFHUNG, 500,
+                            &ignored);
+
         watcher.Stop();
         XGT_CHECK(!watcher.Running());
-        XGT_CHECK(hits.load() >= 0);
     }
 
     XGT_FINISH("systheme");

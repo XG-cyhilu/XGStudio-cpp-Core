@@ -26,8 +26,8 @@ Apache-2.0 许可与构建约定（C++17、MSVC `/utf-8`、UTF-8 BOM 源码、CM
 | `modCrash/` | XGCRASH | `XGCRASH::xgcrash` | 崩溃转储：SEH / `std::terminate` / 可选 VEH 三路汇到 `MiniDumpWriteDump`，固定目录 + 保留最近 N 个 + 写完回调 |
 | `modHook/` | XGHOOK | `XGHOOK::xghook` | API Hook：内联 detour（指令搬迁 + 近地址 trampoline + 线程冻结、RIP/rel32 重算）、IAT 槽位替换，跨进程版 `RemoteHook`（注入自带的 `xghook_remote.dll`，在目标里挂同一套内联 Hook，支持计数/改返回值），以及键盘钩子 `KeyboardHook`（`WH_KEYBOARD_LL`）/ `KeyboardHookGlobal`（`WH_KEYBOARD` + `xghook_kbd.dll`，只拦单键、组合键放行），RAII 挂载/停用/卸载 |
 | `modDecode/` | XGDECODE | `XGDECODE::xgdecode` | 解码工具箱：UTF-8/代码页与 hex/base32/URL/HTML/C 转义、ByteReader/varint/位读、XOR/RC4 反混淆、图片/视频/音频头解析 + WIC 图片解码与 PNG 编码 |
-| `modIpc/` | XGIPC | `XGIPC::xgipc` | 本机 IPC：命名管道（`\\.\pipe\`）+ 8 字节头成帧、16 MiB 上限、`Recv` 带超时且超时不吃掉半条消息、对端 pid 直取、`Stop` 能叫醒阻塞的 `Accept` |
-| `modSysTheme/` | XGSYSTHEME | `XGSYSTHEME::xgsystheme` | 系统外观与状态（只读）：深浅色模式、强调色/着色色、高对比度、透明效果、DPI 与每屏缩放、显示器枚举（物理/工作区/每屏 DPI）、电池状态，另有注册表变化监视线程 |
+| `modIpc/` | XGIPC | `XGIPC::xgipc` | 本机 IPC：命名管道（`\\.\pipe\`）+ 8 字节头成帧、16 MiB 上限、连接池 + `Broadcast` 广播（主题/图标变更一发多收）、`Recv` 带超时且超时不吃掉半条消息、对端 pid 直取 |
+| `modSysTheme/` | XGSYSTHEME | `XGSYSTHEME::xgsystheme` | 系统外观与状态（只读）：深浅色模式、强调色/着色色、高对比度、透明效果、DPI 与每屏缩放、显示器枚举（物理/工作区/每屏 DPI）、电池状态，另有隐藏窗口收系统广播的 `ThemeWatcher`（切主题立刻回调） |
 | `modCore/` | XGCORE | `XGCORE::xgcore` | 聚合头 `<xgcore/xgcore.h>`（`__has_include` 收拢已构建模块）+ 版本宏与运行期版本/构建时间/已编译模块清单 |
 
 后续模块在此表登记。

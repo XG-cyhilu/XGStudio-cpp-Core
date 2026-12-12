@@ -20,16 +20,20 @@
 
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdio>
 #include <cstring>
+#include <deque>
 #include <mutex>
+#include <thread>
+#include <tuple>
 #include <utility>
 
 namespace xgipc {
 namespace {
 
 constexpr DWORD kBufferSize = 64 * 1024;
-constexpr DWORD kWaitSliceMs = 100;   // Accept 用切片轮询，才收得到 Stop
+constexpr DWORD kWaitSliceMs = 100;   // 接受/读线程用切片轮询停止标志
 constexpr size_t kHeaderSize = 8;
 
 std::wstring MakePath(const std::wstring& name) {
@@ -78,10 +82,11 @@ struct Deadline {
         return d;
     }
 
-    // 剩余毫秒；已过期返回 0
+    // 剩余毫秒；已过期返回 0，不限时返回 INFINITE
     DWORD Left() const {
         if (!enabled) return INFINITE;
-        const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(at - Clock::now()).count();
+        const auto left =
+            std::chrono::duration_cast<std::chrono::milliseconds>(at - Clock::now()).count();
         return left <= 0 ? 0 : static_cast<DWORD>(left);
     }
 };
@@ -109,7 +114,7 @@ bool ReadSome(HANDLE h, HANDLE event, void* buf, DWORD cap, DWORD* got, const De
         }
         for (;;) {
             const DWORD slice = dl.enabled ? (dl.Left() < kWaitSliceMs ? dl.Left() : kWaitSliceMs)
-                                           : INFINITE;
+                                           : kWaitSliceMs;
             if (dl.enabled && slice == 0) {
                 CancelIoEx(h, &ov);
                 DWORD drained = 0;
@@ -150,6 +155,9 @@ bool ReadSome(HANDLE h, HANDLE event, void* buf, DWORD cap, DWORD* got, const De
 
 } // namespace
 
+// 服务端要把 accept 到的裸句柄包成 Connection，而 impl_ 是私有的。
+struct ServerAccess;
+
 // ---------------- Connection ----------------
 
 struct Connection::Impl {
@@ -176,6 +184,22 @@ struct Connection::Impl {
     }
 };
 
+struct ServerAccess {
+    static Connection Wrap(HANDLE pipe, uint32_t pid, std::string* err) {
+        Connection conn;
+        conn.impl_.reset(new Connection::Impl());
+        conn.impl_->pipe = pipe;
+        conn.impl_->event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        if (!conn.impl_->event) {
+            SetErr(err, "CreateEvent failed", GetLastError());
+            ::CloseHandle(pipe);
+            return Connection();
+        }
+        conn.impl_->peerPid = pid;
+        return conn;
+    }
+};
+
 Connection::Connection() noexcept = default;
 Connection::~Connection() = default;
 
@@ -190,6 +214,10 @@ bool Connection::Valid() const { return impl_ && impl_->pipe != INVALID_HANDLE_V
 
 void Connection::Close() {
     if (impl_) impl_->Close();
+}
+
+void Connection::Interrupt() {
+    if (Valid()) CancelIoEx(impl_->pipe, nullptr);
 }
 
 bool Connection::Send(const Message& message, std::string* err) {
@@ -285,35 +313,172 @@ uint32_t Connection::PeerProcessId() const { return impl_ ? impl_->peerPid : 0; 
 // ---------------- Server ----------------
 
 struct Server::Impl {
+    struct ClientEntry {
+        uint32_t id = 0;
+        uint32_t pid = 0;
+        Connection conn;
+        std::thread th;
+        std::atomic<bool> done{false};
+        std::atomic<bool> killed{false};   // Disconnect 打的标记：读线程退出并把管道关掉
+    };
+
     std::wstring path;
-    HANDLE pending = INVALID_HANDLE_VALUE;   // 已建好、还没人连的实例
-    HANDLE event = nullptr;
+    HANDLE pendingInstance = INVALID_HANDLE_VALUE;
+    bool firstInstance = true;
     std::atomic<bool> running{false};
     std::atomic<bool> stop{false};
-    std::mutex mu;
-    bool firstInstance = true;
+    std::thread acceptThread;
 
-    ~Impl() { Shutdown(); }
+    mutable std::mutex mu;   // 保护 clients / nextId
+    std::vector<std::shared_ptr<ClientEntry>> clients;
+    std::condition_variable clientCv;
+    uint32_t nextId = 1;
 
-    void Shutdown() {
-        std::lock_guard<std::mutex> lk(mu);
-        if (pending != INVALID_HANDLE_VALUE) {
-            ::CloseHandle(pending);
-            pending = INVALID_HANDLE_VALUE;
-        }
-        if (event) {
-            ::CloseHandle(event);
-            event = nullptr;
+    // 收件箱：(连接号, 对端 pid, 消息)
+    std::mutex inMu;
+    std::condition_variable inCv;
+    std::deque<std::tuple<uint32_t, uint32_t, Message>> inbound;
+
+    ~Impl() { Stop(); }
+
+    // 调用方必须持有 mu：回收已结束的读线程
+    void ReapLocked() {
+        for (auto it = clients.begin(); it != clients.end();) {
+            auto& c = *it;
+            if (c->done.load()) {
+                if (c->th.joinable()) c->th.join();
+                it = clients.erase(it);
+            } else {
+                ++it;
+            }
         }
     }
 
-    HANDLE CreateInstance() {
+    void Stop() {
+        stop = true;
+        {
+            std::lock_guard<std::mutex> lk(mu);
+            for (auto& c : clients) c->conn.Interrupt();
+        }
+        clientCv.notify_all();
+        inCv.notify_all();
+
+        if (acceptThread.joinable()) acceptThread.join();
+
+        std::vector<std::shared_ptr<ClientEntry>> left;
+        {
+            std::lock_guard<std::mutex> lk(mu);
+            left.swap(clients);
+        }
+        for (auto& c : left) {
+            c->conn.Interrupt();
+            if (c->th.joinable()) c->th.join();
+            c->conn.Close();
+        }
+        {
+            std::lock_guard<std::mutex> lk(inMu);
+            inbound.clear();
+        }
+        running = false;
+    }
+
+    // 一条客户端连接一条读线程：把成帧后的消息丢进收件箱，断了就标记 done。
+    // 句柄只由这条线程（和 Stop 之后的收尾）关闭，避免 CloseHandle 和 ReadFile 打架。
+    static void ReaderLoop(Impl* self, std::shared_ptr<ClientEntry> entry) {
+        while (!self->stop.load() && !entry->killed.load()) {
+            Message msg;
+            std::string err;
+            if (entry->conn.Recv(msg, 200, &err)) {
+                {
+                    std::lock_guard<std::mutex> lk(self->inMu);
+                    self->inbound.emplace_back(entry->id, entry->pid, std::move(msg));
+                }
+                self->inCv.notify_all();
+            } else if (err != "timeout") {
+                break;   // 对端关闭 / 被 Interrupt
+            }
+        }
+        // 被踢的连接由这条线程来关句柄：CloseHandle 和 ReadFile 不能在两个线程上抢同一个句柄
+        if (entry->killed.load()) entry->conn.Close();
+        entry->done = true;
+        self->clientCv.notify_all();
+        self->inCv.notify_all();
+    }
+
+    HANDLE CreateInstance(bool first) const {
         DWORD flags = PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED;
-        if (firstInstance) flags |= FILE_FLAG_FIRST_PIPE_INSTANCE;
-        HANDLE h = CreateNamedPipeW(path.c_str(), flags, PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
-                                    PIPE_UNLIMITED_INSTANCES, kBufferSize, kBufferSize, 0, nullptr);
-        if (h != INVALID_HANDLE_VALUE && firstInstance) firstInstance = false;
-        return h;
+        if (first) flags |= FILE_FLAG_FIRST_PIPE_INSTANCE;
+        return CreateNamedPipeW(path.c_str(), flags, PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
+                                PIPE_UNLIMITED_INSTANCES, kBufferSize, kBufferSize, 0, nullptr);
+    }
+
+    void AcceptLoop() {
+        while (!stop.load()) {
+            HANDLE inst = pendingInstance;
+            pendingInstance = INVALID_HANDLE_VALUE;
+            if (inst == INVALID_HANDLE_VALUE) {
+                inst = CreateInstance(firstInstance);
+                if (inst == INVALID_HANDLE_VALUE) break;
+            }
+            firstInstance = false;
+
+            HANDLE ev = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+            if (!ev) {
+                ::CloseHandle(inst);
+                break;
+            }
+            OVERLAPPED ov{};
+            ov.hEvent = ev;
+
+            bool connected = false;
+            const BOOL ok = ConnectNamedPipe(inst, &ov);
+            if (ok) {
+                connected = true;
+            } else {
+                const DWORD code = GetLastError();
+                if (code == ERROR_PIPE_CONNECTED) {
+                    connected = true;
+                } else if (code != ERROR_IO_PENDING) {
+                    ::CloseHandle(ev);
+                    ::CloseHandle(inst);
+                    break;
+                }
+            }
+
+            while (!connected && !stop.load()) {
+                const DWORD w = WaitForSingleObject(ev, kWaitSliceMs);
+                if (w != WAIT_OBJECT_0) continue;
+                DWORD dummy = 0;
+                if (GetOverlappedResult(inst, &ov, &dummy, FALSE)) {
+                    connected = true;
+                } else {
+                    break;
+                }
+            }
+            ::CloseHandle(ev);
+
+            if (!connected) {
+                CancelIoEx(inst, nullptr);
+                ::CloseHandle(inst);
+                break;
+            }
+
+            DWORD pid = 0;
+            GetNamedPipeClientProcessId(inst, &pid);
+            Connection conn = ServerAccess::Wrap(inst, pid, nullptr);
+            if (!conn.Valid()) break;
+
+            auto entry = std::make_shared<ClientEntry>();
+            entry->pid = pid;
+            entry->conn = std::move(conn);
+            {
+                std::lock_guard<std::mutex> lk(mu);
+                entry->id = nextId++;
+                clients.push_back(entry);
+            }
+            entry->th = std::thread(ReaderLoop, this, entry);
+            clientCv.notify_all();
+        }
     }
 };
 
@@ -330,126 +495,184 @@ bool Server::Start(const std::wstring& name, std::string* err) {
     impl_->path = MakePath(name);
     impl_->stop = false;
     impl_->firstInstance = true;
-    impl_->event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-    if (!impl_->event) {
-        SetErr(err, "CreateEvent failed", GetLastError());
-        return false;
-    }
+    impl_->nextId = 1;
 
-    impl_->pending = impl_->CreateInstance();
-    if (impl_->pending == INVALID_HANDLE_VALUE) {
+    // 先建第一个实例：名字被别人占了要在这里就报出来，而不是悄悄跑起来
+    HANDLE first = impl_->CreateInstance(true);
+    if (first == INVALID_HANDLE_VALUE) {
         const DWORD code = GetLastError();
         SetErr(err, code == ERROR_ACCESS_DENIED ? "pipe name is already in use"
                                                 : "CreateNamedPipe failed",
                code);
-        impl_->Shutdown();
         return false;
     }
+    impl_->pendingInstance = first;
     impl_->running = true;
+    Impl* self = impl_.get();
+    impl_->acceptThread = std::thread([self] { self->AcceptLoop(); });
     return true;
 }
 
 void Server::Stop() {
     if (!impl_) return;
-    impl_->stop = true;
-    impl_->running = false;
-    impl_->Shutdown();
+    impl_->Stop();
 }
 
 bool Server::Running() const { return impl_ && impl_->running.load(); }
 
 std::wstring Server::PipePath() const { return impl_ ? impl_->path : std::wstring(); }
 
-bool Server::Accept(Connection& out, uint32_t timeoutMs, std::string* err) {
+size_t Server::ClientCount() const {
+    if (!impl_) return 0;
+    std::lock_guard<std::mutex> lk(impl_->mu);
+    impl_->ReapLocked();
+    return impl_->clients.size();
+}
+
+std::vector<uint32_t> Server::Clients() const {
+    std::vector<uint32_t> out;
+    if (!impl_) return out;
+    std::lock_guard<std::mutex> lk(impl_->mu);
+    impl_->ReapLocked();
+    out.reserve(impl_->clients.size());
+    for (const auto& c : impl_->clients) out.push_back(c->id);
+    return out;
+}
+
+bool Server::ClientInfoOf(uint32_t id, ClientInfo* out) const {
+    if (!impl_) return false;
+    std::lock_guard<std::mutex> lk(impl_->mu);
+    impl_->ReapLocked();
+    for (const auto& c : impl_->clients) {
+        if (c->id == id) {
+            if (out) {
+                out->id = c->id;
+                out->pid = c->pid;
+            }
+            return true;
+        }
+    }
+    return false;
+}
+
+bool Server::WaitClients(size_t count, uint32_t timeoutMs, std::string* err) {
     if (!impl_ || !impl_->running) {
         SetErr(err, "server is not running");
         return false;
     }
     const Deadline dl = Deadline::After(timeoutMs);
-    std::lock_guard<std::mutex> lk(impl_->mu);
-
-    if (impl_->pending == INVALID_HANDLE_VALUE) {
-        impl_->pending = impl_->CreateInstance();
-        if (impl_->pending == INVALID_HANDLE_VALUE) {
-            SetErr(err, "CreateNamedPipe failed", GetLastError());
+    std::unique_lock<std::mutex> lk(impl_->mu);
+    for (;;) {
+        impl_->ReapLocked();
+        if (impl_->clients.size() >= count) return true;
+        if (impl_->stop.load()) {
+            SetErr(err, "stopped");
             return false;
         }
-    }
-
-    OVERLAPPED ov{};
-    ov.hEvent = impl_->event;
-    ResetEvent(impl_->event);
-
-    bool connected = false;
-    const BOOL ok = ConnectNamedPipe(impl_->pending, &ov);
-    if (ok) {
-        connected = true;
-    } else {
-        const DWORD code = GetLastError();
-        if (code == ERROR_PIPE_CONNECTED) {
-            connected = true;
-        } else if (code != ERROR_IO_PENDING) {
-            SetErr(err, "ConnectNamedPipe failed", code);
-            ::CloseHandle(impl_->pending);
-            impl_->pending = INVALID_HANDLE_VALUE;
+        const DWORD left = dl.Left();
+        if (dl.enabled && left == 0) {
+            SetErr(err, "timeout");
             return false;
         }
+        impl_->clientCv.wait_for(lk,
+                                 std::chrono::milliseconds(dl.enabled && left < 50 ? left : 50));
     }
+}
 
-    if (!connected) {
-        for (;;) {
-            if (impl_->stop) {
-                CancelIoEx(impl_->pending, &ov);
-                DWORD drained = 0;
-                GetOverlappedResult(impl_->pending, &ov, &drained, TRUE);
-                DisconnectNamedPipe(impl_->pending);   // 实例留着，下次重新 Connect
-                SetErr(err, "stopped");
-                return false;
-            }
-            const DWORD slice = dl.enabled ? (dl.Left() < kWaitSliceMs ? dl.Left() : kWaitSliceMs)
-                                           : kWaitSliceMs;
-            if (dl.enabled && slice == 0) {
-                CancelIoEx(impl_->pending, &ov);
-                DWORD drained = 0;
-                GetOverlappedResult(impl_->pending, &ov, &drained, TRUE);
-                DisconnectNamedPipe(impl_->pending);
-                SetErr(err, "timeout");
-                return false;
-            }
-            const DWORD w = WaitForSingleObject(impl_->event, slice);
-            if (w == WAIT_OBJECT_0) break;
-            if (w != WAIT_TIMEOUT) {
-                SetErr(err, "WaitForSingleObject failed", GetLastError());
-                return false;
-            }
-        }
-        DWORD dummy = 0;
-        if (!GetOverlappedResult(impl_->pending, &ov, &dummy, FALSE)) {
-            const DWORD code = GetLastError();
-            SetErr(err, "ConnectNamedPipe failed", code);
-            ::CloseHandle(impl_->pending);
-            impl_->pending = INVALID_HANDLE_VALUE;
-            return false;
-        }
-    }
-
-    HANDLE pipe = impl_->pending;
-    impl_->pending = INVALID_HANDLE_VALUE;   // 交出去了，下次 Accept 再建
-
-    Connection conn;
-    conn.impl_.reset(new Connection::Impl());
-    conn.impl_->pipe = pipe;
-    conn.impl_->event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-    if (!conn.impl_->event) {
-        SetErr(err, "CreateEvent failed", GetLastError());
-        ::CloseHandle(pipe);
+bool Server::Recv(Message& out, ClientInfo* from, uint32_t timeoutMs, std::string* err) {
+    if (!impl_ || !impl_->running) {
+        SetErr(err, "server is not running");
         return false;
     }
-    DWORD pid = 0;
-    if (GetNamedPipeClientProcessId(pipe, &pid)) conn.impl_->peerPid = pid;
+    const Deadline dl = Deadline::After(timeoutMs);
+    std::unique_lock<std::mutex> lk(impl_->inMu);
+    for (;;) {
+        if (!impl_->inbound.empty()) {
+            auto& front = impl_->inbound.front();
+            out = std::move(std::get<2>(front));
+            if (from) {
+                from->id = std::get<0>(front);
+                from->pid = std::get<1>(front);
+            }
+            impl_->inbound.pop_front();
+            return true;
+        }
+        if (impl_->stop.load()) {
+            SetErr(err, "stopped");
+            return false;
+        }
+        const DWORD left = dl.Left();
+        if (dl.enabled && left == 0) {
+            SetErr(err, "timeout");
+            return false;
+        }
+        impl_->inCv.wait_for(lk, std::chrono::milliseconds(dl.enabled && left < 50 ? left : 50));
+    }
+}
 
-    out = std::move(conn);
-    return true;
+bool Server::Send(uint32_t clientId, const Message& message, std::string* err) {
+    if (!impl_) {
+        SetErr(err, "server is not running");
+        return false;
+    }
+    std::shared_ptr<Impl::ClientEntry> target;
+    {
+        std::lock_guard<std::mutex> lk(impl_->mu);
+        impl_->ReapLocked();
+        for (const auto& c : impl_->clients) {
+            if (c->id == clientId) {
+                target = c;
+                break;
+            }
+        }
+    }
+    if (!target) {
+        SetErr(err, "no such client");
+        return false;
+    }
+    return target->conn.Send(message, err);
+}
+
+size_t Server::Broadcast(const Message& message, std::string* err) {
+    if (!impl_) {
+        SetErr(err, "server is not running");
+        return 0;
+    }
+    std::vector<std::shared_ptr<Impl::ClientEntry>> snapshot;
+    {
+        std::lock_guard<std::mutex> lk(impl_->mu);
+        impl_->ReapLocked();
+        snapshot = impl_->clients;
+    }
+    size_t sent = 0;
+    std::string firstErr;
+    for (const auto& c : snapshot) {
+        std::string e;
+        if (c->conn.Send(message, &e)) {
+            ++sent;
+        } else if (firstErr.empty()) {
+            firstErr = e;
+        }
+    }
+    if (err) *err = firstErr;
+    return sent;
+}
+
+void Server::Disconnect(uint32_t clientId) {
+    if (!impl_) return;
+    std::lock_guard<std::mutex> lk(impl_->mu);
+    for (const auto& c : impl_->clients) {
+        if (c->id != clientId) continue;
+        // 标记 + 叫醒阻塞读：光 CancelIoEx 有竞态（取消恰好落在两次读之间就丢了），
+        // 读线程会一直轮询下去，连接也永远不关
+        c->killed = true;
+        c->conn.Interrupt();
+        if (c->th.joinable()) c->th.join();
+        c->conn.Close();
+        c->done = true;
+        break;
+    }
+    impl_->clientCv.notify_all();
 }
 
 // ---------------- 客户端 ----------------
@@ -466,24 +689,16 @@ bool Connect(const std::wstring& name, Connection& out, uint32_t timeoutMs, std:
         HANDLE h = CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING,
                                FILE_FLAG_OVERLAPPED, nullptr);
         if (h != INVALID_HANDLE_VALUE) {
-            Connection conn;
-            conn.impl_.reset(new Connection::Impl());
-            conn.impl_->pipe = h;
-            conn.impl_->event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-            if (!conn.impl_->event) {
-                SetErr(err, "CreateEvent failed", GetLastError());
-                ::CloseHandle(h);
-                return false;
-            }
             DWORD pid = 0;
-            if (GetNamedPipeServerProcessId(h, &pid)) conn.impl_->peerPid = pid;
-            out = std::move(conn);
-            return true;
+            GetNamedPipeServerProcessId(h, &pid);
+            out = ServerAccess::Wrap(h, pid, err);
+            return out.Valid();
         }
 
         const DWORD code = GetLastError();
         if (code != ERROR_PIPE_BUSY && code != ERROR_FILE_NOT_FOUND) {
-            SetErr(err, code == ERROR_ACCESS_DENIED ? "access denied" : "CreateFile(pipe) failed", code);
+            SetErr(err, code == ERROR_ACCESS_DENIED ? "access denied" : "CreateFile(pipe) failed",
+                   code);
             return false;
         }
         const DWORD left = dl.Left();
@@ -491,7 +706,6 @@ bool Connect(const std::wstring& name, Connection& out, uint32_t timeoutMs, std:
             SetErr(err, code == ERROR_PIPE_BUSY ? "server is busy" : "server is not listening", code);
             return false;
         }
-        // 服务端还没建实例 / 实例被别人占着，等一小会儿再试
         DWORD wait = dl.enabled ? (left < kWaitSliceMs ? left : kWaitSliceMs) : kWaitSliceMs;
         if (wait == 0) wait = 1;
         WaitNamedPipeW(path.c_str(), wait);

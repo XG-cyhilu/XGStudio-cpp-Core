@@ -178,6 +178,24 @@ bool ExtractIconAt(const std::wstring& path, int index, int size, IconImage& out
 // 文件里有几个图标；取不到返回 0。
 int CountIcons(const std::wstring& path);
 
+// 直接给像素：R,G,B,A 顺序、直通 alpha、顶朝下，宽度 * 高度 * 4 字节。
+// 上传成 GPU 纹理（DXGI_FORMAT_R8G8B8A8_UNORM）就是这个格式，不用再转一次。
+struct IconRgba {
+    int width = 0;
+    int height = 0;
+    std::vector<uint8_t> rgba;
+};
+
+// HICON -> RGBA。传进来的 handle 不接管所有权（不会 DestroyIcon）。
+bool HiconToRgba(void* hicon, int size, IconRgba& out, std::string* err = nullptr);
+
+// 从文件取图标并直接给 RGBA，跳掉 PNG 编码。
+bool ExtractFileIconRgba(const std::wstring& path, int size, IconRgba& out,
+                         std::string* err = nullptr);
+
+// 窗口图标：WM_GETICON(ICON_BIG) -> WM_GETICON(ICON_SMALL) -> 窗口类的 GCLP_HICON。
+bool WindowIconRgba(void* hwnd, int size, IconRgba& out, std::string* err = nullptr);
+
 // ---------------- 权限 ----------------
 bool IsElevated();
 // 以管理员身份重开自己；返回 false 表示用户取消或失败

@@ -33,7 +33,7 @@ int wmain() {
 | 已知目录 | `KnownFolder(Folder)` / `AppendPath` | `SHGetKnownFolderPath`，Temp 走 `GetTempPathW` |
 | Shell 动作 | `OpenUrl` / `OpenFile` / `OpenFolder` / `RevealInExplorer` | 后者等价于"打开所在文件夹并选中该文件" |
 | 权限 | `IsElevated()` / `RelaunchElevated(args)` | 后者 `ShellExecuteW(runas)`，用户取消返回 false |
-| 图标 | `ExtractFileIcon(path, size, IconImage&)` / `ExtractIconAt(path, index, size, ...)` / `CountIcons(path)` | 输出 PNG 字节；主路径 `IShellItemImageFactory`，取不到退回 `ExtractIconExW` |
+| 图标 | `ExtractFileIcon(path, size, IconImage&)` / `ExtractIconAt(path, index, size, ...)` / `CountIcons(path)` / `ExtractFileIconRgba` / `WindowIconRgba` / `HiconToRgba` | 前三个输出 PNG 字节（主路径 `IShellItemImageFactory`，取不到退回 `ExtractIconExW`）；后三个直接给 RGBA 像素 |
 
 ## 设计取舍
 
@@ -66,6 +66,26 @@ xgshell::ExtractIconAt(L"C:\\path\\app.exe", 0, 48, icon, &err);  // 按序号�
   比要求的更大；`ExtractIconAt` 则严格按 `size` 缩放（`DrawIconEx`）。
 - shell 给的 alpha 是预乘的，写 PNG 前会反预乘，直接贴到带 alpha 的合成里不会发黑。
 - 每次调用都会建一次 shell item 并编码 PNG，几百个图标批量取的时候建议自己加缓存。
+
+### 直接要像素（给 GPU 纹理用）
+
+PNG 还得再解一次，画图标其实要的是裸像素：
+
+```cpp
+xgshell::IconRgba rgba;
+std::string err;
+xgshell::ExtractFileIconRgba(L"C:\\path\\app.exe", 32, rgba, &err);  // 文件/快捷方式
+xgshell::WindowIconRgba(hwnd, 32, rgba, &err);                       // 某个窗口的图标
+// rgba.rgba 就是 DXGI_FORMAT_R8G8B8A8_UNORM 的内容，顶朝下，行距 = width * 4
+```
+
+- `IconRgba.rgba` 是 R,G,B,A 顺序、**非**预乘、顶朝下的紧密排列，宽高就是 `width` / `height`，
+  可以直接 `CreateTexture2D` + `UpdateSubresource`。
+- `WindowIconRgba` 依次试 `WM_GETICON(ICON_BIG)` → `ICON_SMALL` → `GCLP_HICON` / `HICONSM`，
+  200 ms 超时；拿到的 `HICON` 归窗口所有，内部不会 `DestroyIcon`。
+- 手里已经有 `HICON`（比如自己 `LoadImage` 出来的）就用 `HiconToRgba(hicon, size, rgba, &err)`，
+  纯 GDI 绘制位图再转 RGBA，不经过 WIC。
+
 
 ## 示例
 

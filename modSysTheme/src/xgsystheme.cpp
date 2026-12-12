@@ -1,4 +1,4 @@
-﻿// Copyright 2026 XGstudio
+// Copyright 2026 XGstudio
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -20,6 +20,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <mutex>
 #include <thread>
 
@@ -240,81 +241,149 @@ double ScaleForWindow(void* hwnd) {
 
 // ---------------- ThemeWatcher ----------------
 
+namespace {
+
+constexpr wchar_t kWindowClass[] = L"XGSysTheme.Watcher";
+constexpr UINT_PTR kDebounceTimer = 1;
+constexpr UINT kDebounceMs = 150;
+constexpr UINT kStopMessage = WM_APP + 0x5E;
+// WM_SETTINGCHANGE 是"只能同步发送"的系统消息，PostMessageW 会返回 ERROR_MESSAGE_SYNC_ONLY，
+// 所以手动刷新走自己的窗口消息
+constexpr UINT kRefreshMessage = WM_APP + 0x5F;
+
+} // namespace
+
 struct ThemeWatcher::Impl {
     std::thread thread;
-    HANDLE stopEvent = nullptr;
+    std::mutex mu;
+    std::condition_variable cv;
+    HWND hwnd = nullptr;
+    DWORD tid = 0;
+    bool ready = false;
     std::atomic<bool> running{false};
-    std::function<void()> callback;
+    std::function<void(const Snapshot&)> callback;
 
     ~Impl() { Stop(); }
 
     void Stop() {
-        if (stopEvent) SetEvent(stopEvent);
-        if (thread.joinable()) thread.join();
+        if (thread.joinable()) {
+            HWND w = nullptr;
+            {
+                std::lock_guard<std::mutex> lk(mu);
+                w = hwnd;
+            }
+            // 必须发到窗口上：线程消息（hwnd == NULL）不会被 DispatchMessage 交给窗口过程
+            if (w) PostMessageW(w, kStopMessage, 0, 0);
+            thread.join();
+        }
         running = false;
     }
 
+    void Notify() {
+        if (!callback) return;
+        callback(GetSnapshot());
+    }
+
+    static LRESULT CALLBACK Proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+        auto* self = reinterpret_cast<Impl*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+        switch (msg) {
+        case WM_NCCREATE: {
+            auto* cs = reinterpret_cast<CREATESTRUCTW*>(lp);
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(cs->lpCreateParams));
+            return TRUE;
+        }
+        case WM_SETTINGCHANGE: {
+            // 只看"外观"这一类；别的设置变化跟本模块无关
+            const auto* area = reinterpret_cast<const wchar_t*>(lp);
+            if (!area || !*area || lstrcmpiW(area, L"ImmersiveColorSet") == 0) {
+                SetTimer(hwnd, kDebounceTimer, kDebounceMs, nullptr);
+            }
+            return 0;
+        }
+        case kRefreshMessage:
+        case WM_DWMCOLORIZATIONCOLORCHANGED:
+        case WM_THEMECHANGED:
+        case WM_SYSCOLORCHANGE:
+        case WM_DISPLAYCHANGE:
+        case WM_POWERBROADCAST: {
+            if (msg == WM_POWERBROADCAST && wp != PBT_APMPOWERSTATUSCHANGE) return TRUE;
+            SetTimer(hwnd, kDebounceTimer, kDebounceMs, nullptr);
+            return 0;
+        }
+        case WM_TIMER: {
+            if (wp == kDebounceTimer) {
+                KillTimer(hwnd, kDebounceTimer);
+                if (self) self->Notify();
+            }
+            return 0;
+        }
+        case kStopMessage: {
+            DestroyWindow(hwnd);
+            return 0;
+        }
+        case WM_DESTROY: {
+            if (self) self->hwnd = nullptr;
+            PostQuitMessage(0);
+            return 0;
+        }
+        default:
+            return DefWindowProcW(hwnd, msg, wp, lp);
+        }
+    }
+
     void Run() {
-        HKEY personalize = nullptr;
-        HKEY dwm = nullptr;
-        RegOpenKeyExW(HKEY_CURRENT_USER, kPersonalizeKey, 0, KEY_NOTIFY, &personalize);
-        RegOpenKeyExW(HKEY_CURRENT_USER, kDwmKey, 0, KEY_NOTIFY, &dwm);
+        HINSTANCE instance = GetModuleHandleW(nullptr);
+        WNDCLASSEXW wc{};
+        wc.cbSize = sizeof wc;
+        wc.lpfnWndProc = &Impl::Proc;
+        wc.hInstance = instance;
+        wc.lpszClassName = kWindowClass;
+        RegisterClassExW(&wc);   // 重复注册（多个 watcher）会失败，忽略即可
 
-        HANDLE evPersonalize = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-        HANDLE evDwm = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-        HANDLE waits[3] = {stopEvent, evPersonalize, evDwm};
-
-        while (running.load()) {
-            DWORD count = 1;   // waits[0] 永远是停止事件
-            if (personalize) {
-                ResetEvent(evPersonalize);
-                if (RegNotifyChangeKeyValue(personalize, FALSE, REG_NOTIFY_CHANGE_LAST_SET,
-                                            evPersonalize, TRUE) != ERROR_SUCCESS) {
-                    break;
-                }
-                waits[count++] = evPersonalize;
-            }
-            if (dwm) {
-                ResetEvent(evDwm);
-                if (RegNotifyChangeKeyValue(dwm, FALSE, REG_NOTIFY_CHANGE_LAST_SET, evDwm, TRUE) !=
-                    ERROR_SUCCESS) {
-                    break;
-                }
-                waits[count++] = evDwm;
-            }
-
-            const DWORD w = WaitForMultipleObjects(count, waits, FALSE, INFINITE);
-            if (w == WAIT_OBJECT_0) break;   // stop
-            if (w == WAIT_FAILED) break;
-
-            // 主题切换会连着写好几个值，等一下再回调，避免一次变化回调多次
-            Sleep(150);
-            if (!running.load()) break;
-            if (callback) callback();
+        {
+            std::lock_guard<std::mutex> lk(mu);
+            tid = GetCurrentThreadId();
         }
 
-        if (evPersonalize) CloseHandle(evPersonalize);
-        if (evDwm) CloseHandle(evDwm);
-        if (personalize) RegCloseKey(personalize);
-        if (dwm) RegCloseKey(dwm);
+        // 必须是不带 WS_VISIBLE 的顶层窗口：消息专用窗口（HWND_MESSAGE）收不到广播
+        HWND hwnd = CreateWindowExW(0, kWindowClass, L"", WS_POPUP, 0, 0, 0, 0, nullptr, nullptr,
+                                    instance, this);
+        // 先置 running 再放开 ready，避免 Start 返回后立刻查 Running() 拿到 false
+        running = true;
+        {
+            std::lock_guard<std::mutex> lk(mu);
+            this->hwnd = hwnd;
+            ready = true;
+        }
+        cv.notify_all();
+        if (!hwnd) {
+            running = false;
+            return;
+        }
+
+        MSG msg;
+        while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        running = false;
     }
 };
 
 ThemeWatcher::ThemeWatcher() noexcept : impl_(new Impl()) {}
 ThemeWatcher::~ThemeWatcher() { Stop(); }
 
-bool ThemeWatcher::Start(std::function<void()> onChange) {
+bool ThemeWatcher::Start(std::function<void(const Snapshot&)> onChange) {
     Stop();
     impl_.reset(new Impl());
     if (!onChange) return false;
 
     impl_->callback = std::move(onChange);
-    impl_->stopEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-    if (!impl_->stopEvent) return false;
-
-    impl_->running = true;
     impl_->thread = std::thread([this] { impl_->Run(); });
-    return true;
+
+    std::unique_lock<std::mutex> lk(impl_->mu);
+    impl_->cv.wait_for(lk, std::chrono::seconds(3), [this] { return impl_->ready; });
+    return impl_->hwnd != nullptr;
 }
 
 void ThemeWatcher::Stop() {
@@ -324,5 +393,15 @@ void ThemeWatcher::Stop() {
 }
 
 bool ThemeWatcher::Running() const { return impl_ && impl_->running.load(); }
+
+void ThemeWatcher::RequestRefresh() {
+    if (!impl_) return;
+    HWND w = nullptr;
+    {
+        std::lock_guard<std::mutex> lk(impl_->mu);
+        w = impl_->hwnd;
+    }
+    if (w) PostMessageW(w, kRefreshMessage, 0, 0);
+}
 
 } // namespace xgsystheme

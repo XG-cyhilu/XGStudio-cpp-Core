@@ -536,6 +536,7 @@ void Unpremultiply(std::vector<uint8_t>& bgra) {
 bool EncodePng(const uint8_t* bgra, int width, int height, std::vector<uint8_t>& out,
                std::string* err) {
     out.clear();
+    ComInit com;   // WIC 工厂要求本线程初始化过 COM
     ComPtr<IWICImagingFactory> factory;
     HRESULT hr = CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
                                   IID_PPV_ARGS(factory.put()));
@@ -715,14 +716,21 @@ bool CheckSize(int size, std::string* err) {
 
 } // namespace
 
-bool ExtractFileIcon(const std::wstring& path, int size, IconImage& out, std::string* err) {
-    out = IconImage{};
-    if (path.empty()) {
-        if (err) *err = "path is empty";
-        return false;
-    }
-    if (!CheckSize(size, err)) return false;
+namespace {
 
+// BGRA -> RGBA（原地换通道），顺手把预乘还原成直通
+void BgraToRgbaInPlace(std::vector<uint8_t>& px) {
+    for (size_t i = 0; i + 3 < px.size(); i += 4) {
+        const uint8_t b = px[i + 0];
+        const uint8_t r = px[i + 2];
+        px[i + 0] = r;
+        px[i + 2] = b;
+    }
+}
+
+// 文件 -> 预乘 BGRA（先试 shell，再退 ExtractIconEx）
+bool BuildFileBgra(const std::wstring& path, int size, std::vector<uint8_t>& bgra, int* width,
+                   int* height, std::string* err) {
     ComInit com;
     ComPtr<IShellItemImageFactory> factory;
     HRESULT hr = SHCreateItemFromParsingName(path.c_str(), nullptr, IID_PPV_ARGS(factory.put()));
@@ -731,24 +739,44 @@ bool ExtractFileIcon(const std::wstring& path, int size, IconImage& out, std::st
         HBITMAP bmp = nullptr;
         hr = factory->GetImage(want, SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK, &bmp);
         if (SUCCEEDED(hr) && bmp) {
-            std::vector<uint8_t> bgra;
-            int w = 0;
-            int h = 0;
-            const bool ok = BitmapToBgra(bmp, &w, &h, bgra, err);
+            const bool ok = BitmapToBgra(bmp, width, height, bgra, err);
             DeleteObject(bmp);
-            if (ok) {
-                Unpremultiply(bgra);
-                if (EncodePng(bgra.data(), w, h, out.png, err)) {
-                    out.width = w;
-                    out.height = h;
-                    return true;
-                }
-            }
+            if (ok) return true;
         }
     }
 
-    // shell 不管的场景（没有 explorer、路径不是 shell 项）退回 ExtractIconEx
-    return ExtractIconAt(path, -1, size, out, err);
+    // shell 不管的场景（没有 explorer、路径不是 shell 项）退回按序号取
+    HICON icon = nullptr;
+    const UINT got = ExtractIconExW(path.c_str(), 0, &icon, nullptr, 1);
+    if (got == 0 || !icon) {
+        if (err) *err = "no icon in file";
+        return false;
+    }
+    const bool ok = HiconToBgra(icon, size, bgra, width, height, err);
+    DestroyIcon(icon);
+    return ok;
+}
+
+} // namespace
+
+bool ExtractFileIcon(const std::wstring& path, int size, IconImage& out, std::string* err) {
+    out = IconImage{};
+    if (path.empty()) {
+        if (err) *err = "path is empty";
+        return false;
+    }
+    if (!CheckSize(size, err)) return false;
+
+    std::vector<uint8_t> bgra;
+    int w = 0;
+    int h = 0;
+    if (!BuildFileBgra(path, size, bgra, &w, &h, err)) return false;
+
+    Unpremultiply(bgra);
+    if (!EncodePng(bgra.data(), w, h, out.png, err)) return false;
+    out.width = w;
+    out.height = h;
+    return true;
 }
 
 bool ExtractIconAt(const std::wstring& path, int index, int size, IconImage& out,
@@ -780,6 +808,79 @@ bool ExtractIconAt(const std::wstring& path, int index, int size, IconImage& out
     out.width = w;
     out.height = h;
     return true;
+}
+
+bool HiconToRgba(void* hicon, int size, IconRgba& out, std::string* err) {
+    out = IconRgba{};
+    if (!hicon) {
+        if (err) *err = "hicon is null";
+        return false;
+    }
+    if (!CheckSize(size, err)) return false;
+
+    std::vector<uint8_t> bgra;
+    int w = 0;
+    int h = 0;
+    if (!HiconToBgra(static_cast<HICON>(hicon), size, bgra, &w, &h, err)) return false;
+
+    Unpremultiply(bgra);
+    BgraToRgbaInPlace(bgra);
+    out.width = w;
+    out.height = h;
+    out.rgba = std::move(bgra);
+    return true;
+}
+
+bool ExtractFileIconRgba(const std::wstring& path, int size, IconRgba& out, std::string* err) {
+    out = IconRgba{};
+    if (path.empty()) {
+        if (err) *err = "path is empty";
+        return false;
+    }
+    if (!CheckSize(size, err)) return false;
+
+    std::vector<uint8_t> bgra;
+    int w = 0;
+    int h = 0;
+    if (!BuildFileBgra(path, size, bgra, &w, &h, err)) return false;
+
+    Unpremultiply(bgra);
+    BgraToRgbaInPlace(bgra);
+    out.width = w;
+    out.height = h;
+    out.rgba = std::move(bgra);
+    return true;
+}
+
+bool WindowIconRgba(void* hwnd, int size, IconRgba& out, std::string* err) {
+    out = IconRgba{};
+    if (!hwnd) {
+        if (err) *err = "hwnd is null";
+        return false;
+    }
+    if (!CheckSize(size, err)) return false;
+
+    HWND w = static_cast<HWND>(hwnd);
+    HICON icon = nullptr;
+    // 进程可能正忙，用带超时的发送，别把调用方挂住
+    DWORD_PTR result = 0;
+    if (SendMessageTimeoutW(w, WM_GETICON, ICON_BIG, 0, SMTO_ABORTIFHUNG, 200, &result) &&
+        result) {
+        icon = reinterpret_cast<HICON>(result);
+    }
+    if (!icon &&
+        SendMessageTimeoutW(w, WM_GETICON, ICON_SMALL, 0, SMTO_ABORTIFHUNG, 200, &result) &&
+        result) {
+        icon = reinterpret_cast<HICON>(result);
+    }
+    if (!icon) icon = reinterpret_cast<HICON>(GetClassLongPtrW(w, GCLP_HICON));
+    if (!icon) icon = reinterpret_cast<HICON>(GetClassLongPtrW(w, GCLP_HICONSM));
+    if (!icon) {
+        if (err) *err = "window has no icon";
+        return false;
+    }
+    // 这里不 DestroyIcon：图标属于窗口，不是我们创建的
+    return HiconToRgba(icon, size, out, err);
 }
 
 int CountIcons(const std::wstring& path) {

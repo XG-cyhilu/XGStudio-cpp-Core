@@ -36,16 +36,24 @@
   高级钩子拿不到注入标志、补发会自我循环，因此只拦非修饰键。名单走共享内存 `Local\xghook_kbd_cfg_v1`，
   装好之后可以改名单而不重装钩子。
 - **XGIPC**（`modIpc/`）：本机进程间通信。命名管道（`\\.\pipe\`）上的双向成帧消息：
-  8 字节头（长度 + 类型）+ payload，单条上限 16 MiB；`Server::Accept` / `Connect` 带超时，
-  `Connection::Recv` 超时不会吃掉半条消息（已读字节留在连接里，下次接着读），对端 pid 直接可取，
-  `Stop()` 能把阻塞在 `Accept` 的线程叫醒。
+  8 字节头（长度 + 类型）+ payload，单条上限 16 MiB。服务端是**连接池**：后台线程持续 accept，
+  每连接一条读线程把成帧消息推进收件箱，`Recv` 取消息并带回连接号与 pid，另有 `Clients` /
+  `ClientCount` / `WaitClients` / `Send(id)` / `Broadcast` / `Disconnect(id)`——主题变更、图标列表刷新
+  这类"一端发、多端收"的场景不用自己维护连接列表。`Connection::Recv` 超时不会吃掉半条消息
+  （已读字节留在连接里，下次接着读），`Interrupt()` 能叫醒阻塞读；`Broadcast` 对慢消费者是阻塞写，
+  大消息请自行放工作线程并让接收端同时收。`Disconnect` 会标记踢人、叫醒读线程并由读线程关闭句柄，
+  不会出现"取消了 I/O 但读线程还在轮询、连接永远不关"的竞态。
 - **XGSYSTHEME**（`modSysTheme/`）：系统外观与显示/电源状态（只读）。深浅色模式（应用 / 系统分开）、
   强调色与 DWM 着色色、高对比度、透明效果、系统 DPI 与缩放、显示器枚举（物理/工作区、每屏 DPI、
-  主屏标记）、电池状态，外加 `ThemeWatcher` 盯个性化与 DWM 注册表键的变化。新 DPI API 全部运行时
-  动态取，老系统退到 `GetDeviceCaps`。
+  主屏标记）、电池状态。`ThemeWatcher` 用**不显示的顶层窗口**收系统广播（`WM_SETTINGCHANGE` 的
+  `ImmersiveColorSet`、`WM_DWMCOLORIZATIONCOLORCHANGED`、`WM_THEMECHANGED`、`WM_SYSCOLORCHANGE`、
+  `WM_DISPLAYCHANGE`、`WM_POWERBROADCAST`），150 ms 防抖后把新快照交给回调，切换主题立刻生效；
+  `RequestRefresh()` 可手动催一次。新 DPI API 全部运行时动态取，老系统退到 `GetDeviceCaps`。
 - **XGSHELL 图标提取**（`modShell/`）：`ExtractFileIcon` 走 `IShellItemImageFactory` 取 exe / .lnk /
   .ico / 任意文件的图标，输出 32 位带 alpha 的 PNG 字节（反预乘）；另有 `ExtractIconAt` 按序号取
-  （`ExtractIconEx` + `DrawIconEx` 缩放到指定尺寸）和 `CountIcons`。
+  （`ExtractIconEx` + `DrawIconEx` 缩放到指定尺寸）和 `CountIcons`。另有 `HiconToRgba` /
+  `ExtractFileIconRgba` / `WindowIconRgba` 直接把 `HICON` 转成 `R8G8B8A8_UNORM` 的顶朝下像素缓冲，
+  正好能喂给 D3D11 纹理——`IShellItemImageFactory` 的 `HBITMAP` 与 `WM_GETICON` 的 `HICON` 都补齐了。
 - **XGDECODE**（`modDecode/`）：解码工具箱。文本层做 UTF-8/UTF-16/代码页互转与 hex/base32/URL/HTML/C 转义；
   二进制层提供带边界检查的 `ByteReader`/`ByteWriter`、LEB128、MSB 位读与 `HexDump`；反混淆层有
   XOR（定长密钥/自动猜单字节）与 RC4；媒体层按文件头读出图片/视频/音频的宽高、时长、声道、采样率与编码，

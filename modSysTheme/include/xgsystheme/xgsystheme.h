@@ -115,8 +115,18 @@ void EnablePerMonitorDpi();
 // 某个窗口所在显示器的缩放；hwnd 为空时退回系统缩放。
 double ScaleForWindow(void* hwnd);
 
-// 盯"个性化"和 DWM 键的变化（深色模式、强调色、透明效果）。
-// 回调在监视线程上执行，别在里面做重活。
+// 盯系统外观变化的监视线程。
+//
+// 注册表里的 AppsUseLightTheme 不会主动通知任何人，靠轮询既费电又慢半拍；这里建一个
+// 不显示的顶层窗口收系统广播：
+//   WM_SETTINGCHANGE (ImmersiveColorSet)   深浅色、透明效果、强调色
+//   WM_DWMCOLORIZATIONCOLORCHANGED         DWM 着色色
+//   WM_DISPLAYCHANGE / WM_POWERBROADCAST   分辨率、显示器插拔、电源状态
+//   WM_THEMECHANGED / WM_SYSCOLORCHANGE    主题包、系统颜色
+// 收到后等 150 ms 合并，重新取一份 Snapshot，在监视线程上回调。
+//
+// 回调里拿到的是新快照，不要在里面直接摸窗口；跨线程要切到 UI 线程的话，把快照塞进
+// 自己的队列（例如 XGTHREAD 的 MainQueue），别依赖回调线程。
 class ThemeWatcher {
 public:
     ThemeWatcher() noexcept;
@@ -124,9 +134,13 @@ public:
     ThemeWatcher(const ThemeWatcher&) = delete;
     ThemeWatcher& operator=(const ThemeWatcher&) = delete;
 
-    bool Start(std::function<void()> onChange);
+    // onChange 在监视线程上执行；返回 false 表示窗口没建起来。
+    bool Start(std::function<void(const Snapshot&)> onChange);
     void Stop();
     bool Running() const;
+
+    // 手动催一次：立刻重新取快照并回调（比如自己在别处改完主题）。
+    void RequestRefresh();
 
 private:
     struct Impl;

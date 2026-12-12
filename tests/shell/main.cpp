@@ -91,5 +91,43 @@ int main() {
         XGT_CHECK(xgshell::CountIcons(L"") == 0);
     }
 
+    // HICON -> RGBA：给 GPU 纹理的格式
+    {
+        xgshell::IconRgba rg;
+        std::string err;
+
+        // 系统自带的应用图标，一定有
+        HICON icon = LoadIconW(nullptr, IDI_APPLICATION);
+        XGT_CHECK(icon != nullptr);
+        XGT_CHECK_MSG(xgshell::HiconToRgba(icon, 32, rg, &err), err.c_str());
+        XGT_CHECK(rg.width == 32 && rg.height == 32);
+        XGT_CHECK(rg.rgba.size() == 32u * 32u * 4u);
+
+        // 至少要有一个全透明像素（角上）和一个不透明像素（中间），否则 alpha 没取到
+        bool sawClear = false;
+        bool sawSolid = false;
+        for (size_t i = 0; i + 3 < rg.rgba.size(); i += 4) {
+            if (rg.rgba[i + 3] == 0) sawClear = true;
+            if (rg.rgba[i + 3] == 255) sawSolid = true;
+        }
+        XGT_CHECK(sawClear);
+        XGT_CHECK(sawSolid);
+
+        XGT_CHECK(!xgshell::HiconToRgba(nullptr, 32, rg, &err));
+
+        // 文件直接给 RGBA，跟 PNG 路径的尺寸一致
+        wchar_t windir[MAX_PATH] = {};
+        GetWindowsDirectoryW(windir, MAX_PATH);
+        const std::wstring exe = std::wstring(windir) + L"\\System32\\notepad.exe";
+        err.clear();
+        XGT_CHECK_MSG(xgshell::ExtractFileIconRgba(exe, 48, rg, &err), err.c_str());
+        XGT_CHECK(rg.width > 0 && rg.height > 0);
+        XGT_CHECK(!rg.rgba.empty());
+        XGT_CHECK(!xgshell::ExtractFileIconRgba(L"", 32, rg, &err));
+
+        // 没有窗口就没有图标，不能崩
+        XGT_CHECK(!xgshell::WindowIconRgba(nullptr, 32, rg, &err));
+    }
+
     XGT_FINISH("shell");
 }
