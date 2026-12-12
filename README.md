@@ -24,6 +24,8 @@ Apache-2.0 许可与构建约定（C++17、MSVC `/utf-8`、UTF-8 BOM 源码、CM
 | `modSecure/` | XGSECURE | `XGSECURE::xgsecure` | 编解码与密钥材料（CNG）：Base64 / Base64Url、密码学随机、HMAC-SHA256、AES-256-GCM 密封、PBKDF2-HMAC-SHA256 |
 | `modShell/` | XGSHELL | `XGSHELL::xgshell` | Windows 桌面壳集成：单实例互斥 + 激活已有窗口、协议/文件关联（HKCU）、IShellLink 快捷方式、开机自启、托盘、已知文件夹、资源管理器动作、提权重启 |
 | `modCrash/` | XGCRASH | `XGCRASH::xgcrash` | 崩溃转储：SEH / `std::terminate` / 可选 VEH 三路汇到 `MiniDumpWriteDump`，固定目录 + 保留最近 N 个 + 写完回调 |
+| `modHook/` | XGHOOK | `XGHOOK::xghook` | 进程内 API Hook：内联 detour（指令搬迁 + 近地址 trampoline + 线程冻结、RIP/rel32 重算）与 IAT 槽位替换，RAII 挂载/停用/卸载 |
+| `modDecode/` | XGDECODE | `XGDECODE::xgdecode` | 解码工具箱：UTF-8/代码页与 hex/base32/URL/HTML/C 转义、ByteReader/varint/位读、XOR/RC4 反混淆、图片/视频/音频头解析 + WIC 图片解码与 PNG 编码 |
 | `modCore/` | XGCORE | `XGCORE::xgcore` | 聚合头 `<xgcore/xgcore.h>`（`__has_include` 收拢已构建模块）+ 版本宏与运行期版本/构建时间/已编译模块清单 |
 
 后续模块在此表登记。
@@ -71,7 +73,8 @@ target_link_libraries(YourApp PRIVATE XGLOG::xglog XGPROC::xgproc
                                         XGCRYPTO::xgcrypto XGSECURE::xgsecure
                                         XGFS::xgfs XGPATCH::xgpatch XGWATCH::xgwatch
                                         XGCFG::xgcfg XGTHREAD::xgthread XGNET::xgnet
-                                        XGSHELL::xgshell XGCRASH::xgcrash XGCORE::xgcore)
+                                        XGSHELL::xgshell XGCRASH::xgcrash
+                                        XGHOOK::xghook XGDECODE::xgdecode XGCORE::xgcore)
 ```
 
 只链 `XGCORE::xgcore` 也能拿到全部已构建模块的头目录（它 PUBLIC 链接它们），适合"懒得逐个列"的工程；
@@ -82,7 +85,7 @@ target_link_libraries(YourApp PRIVATE XGLOG::xglog XGPROC::xgproc
 `-DCPPLOCLIB_BUILD_PATCH=OFF`、`-DCPPLOCLIB_BUILD_WATCH=OFF`、
 `-DCPPLOCLIB_BUILD_CFG=OFF`、`-DCPPLOCLIB_BUILD_THREAD=OFF`、
 `-DCPPLOCLIB_BUILD_NET=OFF`、`-DCPPLOCLIB_BUILD_SHELL=OFF`、`-DCPPLOCLIB_BUILD_CRASH=OFF`、
-`-DCPPLOCLIB_BUILD_CORE=OFF`，或者只加某一个模块：`add_subdirectory(third_party/cpploclib/modSecure)`，效果相同。
+`-DCPPLOCLIB_BUILD_HOOK=OFF`、`-DCPPLOCLIB_BUILD_DECODE=OFF`、`-DCPPLOCLIB_BUILD_CORE=OFF`，或者只加某一个模块：`add_subdirectory(third_party/cpploclib/modSecure)`，效果相同。
 
 ## 测试
 
@@ -107,6 +110,8 @@ ctest --test-dir .build -C Release --output-on-failure
 | `xgt_shell` | `QuoteArg` ↔ `ParseCommandLine` 往返（空格/引号/结尾反斜杠/CJK）、已知文件夹 |
 | `xgt_proc` | stdout/stderr 分路捕获、退出码、环境变量注入、长任务 `Stop()` |
 | `xgt_crash` | 真实 dump 落盘（>4KB）、同秒不覆盖、`PruneDumps` 保留数 |
+| `xgt_hook` | 内联挂载/直调 trampoline/停用启用/卸载/重复挂载、空参数报错、IAT 槽位替换与恢复 |
+| `xgt_decode` | UTF-8 校验与修复、hex/base32/URL/HTML/C 转义、ByteReader/varint/位读、XOR/RC4、十余种媒体头、WIC PNG 往返 |
 | `xgt_net` | 百分号/query 编解码、`HasHeader`/`Response::Header`、自建回环 HTTP 服务上的真实请求 |
 | `xgt_core` | 聚合头单 TU 编译、版本与模块清单、跨模块 parse→写盘→读回→哈希 |
 

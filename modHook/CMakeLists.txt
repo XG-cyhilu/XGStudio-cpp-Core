@@ -1,0 +1,82 @@
+# Copyright 2026 XGstudio
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# SPDX-License-Identifier: Apache-2.0
+
+if (CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+    cmake_minimum_required(VERSION 3.20)
+    project(XGHOOK VERSION 1.0.0 LANGUAGES CXX)
+endif()
+
+set(XGHOOK_VERSION 1.0.0)
+
+# XGHOOK —— 进程内 API Hook（内联 detour + IAT）
+#
+# 选项：
+#   XGHOOK_BUILD_DEMO  构建命令行示例（默认开）
+
+option(XGHOOK_BUILD_DEMO "Build the XGHOOK demo" ON)
+
+if (MINGW)
+    # 静态链 libstdc++/winpthread，避免 PATH 里别的 MinGW DLL 抢先
+    add_link_options(-static)
+endif()
+
+add_library(xghook STATIC src/xghook.cpp)
+add_library(XGHOOK::xghook ALIAS xghook)
+
+target_compile_features(xghook PUBLIC cxx_std_17)
+target_include_directories(xghook PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:include>)
+target_compile_definitions(xghook PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
+if (MSVC)
+    target_compile_options(xghook PRIVATE /utf-8 /W3)
+else()
+    target_compile_options(xghook PRIVATE -Wall -Wextra -finput-charset=UTF-8 -fexec-charset=UTF-8)
+endif()
+set_target_properties(xghook PROPERTIES DEBUG_POSTFIX d)
+
+if (XGHOOK_BUILD_DEMO)
+    add_executable(xghook_demo demo/main.cpp)
+    target_link_libraries(xghook_demo PRIVATE XGHOOK::xghook)
+    target_compile_definitions(xghook_demo PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
+    if (MSVC)
+        target_compile_options(xghook_demo PRIVATE /utf-8 /W3)
+    else()
+        target_compile_options(xghook_demo PRIVATE -Wall -Wextra -finput-charset=UTF-8 -fexec-charset=UTF-8)
+    endif()
+    if (MINGW)
+        target_link_options(xghook_demo PRIVATE -municode)
+    endif()
+endif()
+
+include(GNUInstallDirs)
+install(TARGETS xghook EXPORT XGHOOKTargets
+        ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
+        RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(DIRECTORY include/xghook DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+install(EXPORT XGHOOKTargets NAMESPACE XGHOOK:: DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/xghook)
+
+include(CMakePackageConfigHelpers)
+write_basic_package_version_file(
+    "${CMAKE_CURRENT_BINARY_DIR}/xghookConfigVersion.cmake"
+    VERSION ${XGHOOK_VERSION}
+    COMPATIBILITY SameMajorVersion)
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/xghookConfig.cmake"
+     "include(\"\${CMAKE_CURRENT_LIST_DIR}/XGHOOKTargets.cmake\")\n")
+install(FILES
+    "${CMAKE_CURRENT_BINARY_DIR}/xghookConfig.cmake"
+    "${CMAKE_CURRENT_BINARY_DIR}/xghookConfigVersion.cmake"
+    DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/xghook)

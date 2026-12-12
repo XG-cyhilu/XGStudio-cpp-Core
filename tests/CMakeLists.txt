@@ -80,6 +80,14 @@ if (TARGET XGCRASH::xgcrash)
     xgt_add_test(crash XGCRASH::xgcrash)
 endif()
 
+if (TARGET XGHOOK::xghook)
+    xgt_add_test(hook XGHOOK::xghook)
+endif()
+
+if (TARGET XGDECODE::xgdecode)
+    xgt_add_test(decode XGDECODE::xgdecode)
+endif()
+
 if (TARGET XGNET::xgnet)
     xgt_add_test(net XGNET::xgnet)
     # tests/net 里只靠 #pragma comment(lib, "ws2_32.lib")，GCC 不认这个 pragma。

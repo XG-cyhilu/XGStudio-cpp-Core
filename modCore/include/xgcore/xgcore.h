@@ -89,6 +89,16 @@
 #define XGCORE_HAS_XGCRASH 1
 #endif
 
+#if __has_include(<xghook/xghook.h>)
+#include <xghook/xghook.h>
+#define XGCORE_HAS_XGHOOK 1
+#endif
+
+#if __has_include(<xgdecode/xgdecode.h>)
+#include <xgdecode/xgdecode.h>
+#define XGCORE_HAS_XGDECODE 1
+#endif
+
 #include <string>
 #include <vector>
 

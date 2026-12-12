@@ -22,6 +22,14 @@
 - **XGWATCH**（`modWatch/`）：目录监控。`ReadDirectoryChangesW` + 一条后台线程 + 有界队列，
   `Poll` 取事件（新增/删除/修改/重命名，重命名合成带 `oldPath` 的一条）；支持递归、文件/目录开关、
   文件名通配与路径前缀过滤、缓冲区溢出与队列丢弃计数。
+- **XGHOOK**（`modHook/`）：进程内 API Hook。`InlineHook` 在 x64 写 14 字节绝对跳转、x86 写 5 字节
+  `E9 rel32`，把被覆盖的完整指令搬到 ±2 GB 内的 trampoline 并重算 RIP 相对/rel32；改字节前挂起其余线程，
+  停在被改区域的指令指针会同步挪到 trampoline。`IatHook` 只替换本进程某个模块导入表的槽位，不动代码。
+  两者都是 RAII，支持停用/启用/重复挂载，失败时 `err` 带原因。
+- **XGDECODE**（`modDecode/`）：解码工具箱。文本层做 UTF-8/UTF-16/代码页互转与 hex/base32/URL/HTML/C 转义；
+  二进制层提供带边界检查的 `ByteReader`/`ByteWriter`、LEB128、MSB 位读与 `HexDump`；反混淆层有
+  XOR（定长密钥/自动猜单字节）与 RC4；媒体层按文件头读出图片/视频/音频的宽高、时长、声道、采样率与编码，
+  并可用 WIC 把图片解码成 RGBA（可缩放）、把 RGBA 编成 PNG。
 
 ### 新增能力
 
