@@ -99,6 +99,16 @@
 #define XGCORE_HAS_XGDECODE 1
 #endif
 
+#if __has_include(<xgipc/xgipc.h>)
+#include <xgipc/xgipc.h>
+#define XGCORE_HAS_XGIPC 1
+#endif
+
+#if __has_include(<xgsystheme/xgsystheme.h>)
+#include <xgsystheme/xgsystheme.h>
+#define XGCORE_HAS_XGSYSTHEME 1
+#endif
+
 #include <string>
 #include <vector>
 

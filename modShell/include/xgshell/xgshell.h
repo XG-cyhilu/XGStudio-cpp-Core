@@ -1,4 +1,4 @@
-// Copyright 2026 XGstudio
+﻿// Copyright 2026 XGstudio
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -155,6 +155,28 @@ bool OpenUrl(const std::wstring& url);
 bool OpenFile(const std::wstring& path);
 bool RevealInExplorer(const std::wstring& path);   // 打开所在文件夹并选中
 bool OpenFolder(const std::wstring& path);
+
+// ---------------- 图标提取 ----------------
+//
+// 拿 exe / .lnk / .ico / 任意文件的图标，输出 32 位带 alpha 的 PNG（不落盘，直接给字节）。
+// 默认走 IShellItemImageFactory，跟资源管理器看到的一致；取不到时退回 ExtractIconEx。
+// 需要 COM（内部会自己 CoInitialize），别在 UI 线程高频调用——每次都会建一次 shell item。
+
+struct IconImage {
+    int width = 0;
+    int height = 0;
+    std::vector<uint8_t> png;   // 完整 PNG 文件内容
+};
+
+// size 是期望边长（像素，1..1024）。返回的图可能比 size 大（shell 会挑最接近的尺寸）。
+bool ExtractFileIcon(const std::wstring& path, int size, IconImage& out, std::string* err = nullptr);
+
+// 按序号取 PE/ICO 里的图标；index < 0 表示第一个。
+bool ExtractIconAt(const std::wstring& path, int index, int size, IconImage& out,
+                   std::string* err = nullptr);
+
+// 文件里有几个图标；取不到返回 0。
+int CountIcons(const std::wstring& path);
 
 // ---------------- 权限 ----------------
 bool IsElevated();

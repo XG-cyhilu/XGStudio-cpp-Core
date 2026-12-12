@@ -1,4 +1,4 @@
-// Copyright 2026 XGstudio
+﻿// Copyright 2026 XGstudio
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -21,7 +21,9 @@
 #include <shlobj.h>
 #include <shobjidl.h>
 #include <knownfolders.h>
+#include <wincodec.h>
 
+#include <cstdio>
 #include <cwchar>
 #include <iterator>
 #include <map>
@@ -495,6 +497,296 @@ bool RelaunchElevated(const std::wstring& args) {
     HINSTANCE h = ShellExecuteW(nullptr, L"runas", exe, args.empty() ? nullptr : args.c_str(),
                                 nullptr, SW_SHOWNORMAL);
     return (INT_PTR)h > 32;   // 用户取消授权会返回 SE_ERR_ACCESSDENIED(5)
+}
+
+// ---------------- 图标提取 ----------------
+
+namespace {
+
+template <class T>
+struct ComPtr {
+    T* p = nullptr;
+    ~ComPtr() {
+        if (p) p->Release();
+    }
+    T* operator->() const { return p; }
+    T* get() const { return p; }
+    T** put() { return &p; }
+};
+
+void ComFail(std::string* err, const char* what, HRESULT hr) {
+    if (!err) return;
+    char buf[32];
+    std::snprintf(buf, sizeof buf, " (0x%08lx)", static_cast<unsigned long>(hr));
+    *err = what ? what : "";
+    *err += buf;
+}
+
+// shell 给的是预乘 alpha，PNG 要直通 alpha
+void Unpremultiply(std::vector<uint8_t>& bgra) {
+    for (size_t i = 0; i + 3 < bgra.size(); i += 4) {
+        const uint32_t a = bgra[i + 3];
+        if (a == 0 || a == 255) continue;
+        bgra[i + 0] = static_cast<uint8_t>((bgra[i + 0] * 255u) / a);
+        bgra[i + 1] = static_cast<uint8_t>((bgra[i + 1] * 255u) / a);
+        bgra[i + 2] = static_cast<uint8_t>((bgra[i + 2] * 255u) / a);
+    }
+}
+
+bool EncodePng(const uint8_t* bgra, int width, int height, std::vector<uint8_t>& out,
+               std::string* err) {
+    out.clear();
+    ComPtr<IWICImagingFactory> factory;
+    HRESULT hr = CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
+                                  IID_PPV_ARGS(factory.put()));
+    if (FAILED(hr)) {
+        ComFail(err, "CoCreateInstance(WIC) failed", hr);
+        return false;
+    }
+
+    ComPtr<IStream> stream;
+    hr = CreateStreamOnHGlobal(nullptr, TRUE, stream.put());
+    if (FAILED(hr)) {
+        ComFail(err, "CreateStreamOnHGlobal failed", hr);
+        return false;
+    }
+
+    ComPtr<IWICBitmapEncoder> encoder;
+    hr = factory->CreateEncoder(GUID_ContainerFormatPng, nullptr, encoder.put());
+    if (FAILED(hr)) {
+        ComFail(err, "CreateEncoder(PNG) failed", hr);
+        return false;
+    }
+    hr = encoder->Initialize(stream.get(), WICBitmapEncoderNoCache);
+    if (FAILED(hr)) {
+        ComFail(err, "encoder Initialize failed", hr);
+        return false;
+    }
+
+    ComPtr<IWICBitmapFrameEncode> frame;
+    ComPtr<IPropertyBag2> props;
+    hr = encoder->CreateNewFrame(frame.put(), props.put());
+    if (FAILED(hr)) {
+        ComFail(err, "CreateNewFrame failed", hr);
+        return false;
+    }
+    hr = frame->Initialize(props.get());
+    if (FAILED(hr)) {
+        ComFail(err, "frame Initialize failed", hr);
+        return false;
+    }
+    hr = frame->SetSize(static_cast<UINT>(width), static_cast<UINT>(height));
+    if (FAILED(hr)) {
+        ComFail(err, "SetSize failed", hr);
+        return false;
+    }
+    WICPixelFormatGUID fmt = GUID_WICPixelFormat32bppBGRA;
+    hr = frame->SetPixelFormat(&fmt);
+    if (FAILED(hr)) {
+        ComFail(err, "SetPixelFormat failed", hr);
+        return false;
+    }
+    const UINT stride = static_cast<UINT>(width) * 4;
+    hr = frame->WritePixels(static_cast<UINT>(height), stride,
+                            static_cast<UINT>(height) * stride, const_cast<BYTE*>(bgra));
+    if (FAILED(hr)) {
+        ComFail(err, "WritePixels failed", hr);
+        return false;
+    }
+    hr = frame->Commit();
+    if (FAILED(hr)) {
+        ComFail(err, "frame Commit failed", hr);
+        return false;
+    }
+    hr = encoder->Commit();
+    if (FAILED(hr)) {
+        ComFail(err, "encoder Commit failed", hr);
+        return false;
+    }
+
+    STATSTG stat{};
+    hr = stream->Stat(&stat, STATFLAG_NONAME);
+    if (FAILED(hr)) {
+        ComFail(err, "stream Stat failed", hr);
+        return false;
+    }
+    LARGE_INTEGER zero{};
+    stream->Seek(zero, STREAM_SEEK_SET, nullptr);
+    out.resize(static_cast<size_t>(stat.cbSize.QuadPart));
+    ULONG read = 0;
+    hr = stream->Read(out.data(), static_cast<ULONG>(out.size()), &read);
+    if (FAILED(hr)) {
+        ComFail(err, "stream Read failed", hr);
+        return false;
+    }
+    out.resize(read);
+    return true;
+}
+
+// HBITMAP -> 顶朝下的 BGRA 缓冲
+bool BitmapToBgra(HBITMAP bmp, int* width, int* height, std::vector<uint8_t>& out,
+                  std::string* err) {
+    BITMAP info{};
+    if (!GetObjectW(bmp, sizeof info, &info) || info.bmWidth <= 0 || info.bmHeight <= 0) {
+        if (err) *err = "GetObject(HBITMAP) failed";
+        return false;
+    }
+    const int w = info.bmWidth;
+    const int h = info.bmHeight;
+
+    BITMAPINFO bi{};
+    bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bi.bmiHeader.biWidth = w;
+    bi.bmiHeader.biHeight = -h;   // 负数 = 顶朝下
+    bi.bmiHeader.biPlanes = 1;
+    bi.bmiHeader.biBitCount = 32;
+    bi.bmiHeader.biCompression = BI_RGB;
+
+    out.assign(static_cast<size_t>(w) * h * 4, 0);
+    HDC dc = GetDC(nullptr);
+    if (!dc) {
+        if (err) *err = "GetDC failed";
+        return false;
+    }
+    const int lines = GetDIBits(dc, bmp, 0, static_cast<UINT>(h), out.data(), &bi, DIB_RGB_COLORS);
+    ReleaseDC(nullptr, dc);
+    if (lines != h) {
+        if (err) *err = "GetDIBits failed";
+        return false;
+    }
+    *width = w;
+    *height = h;
+    return true;
+}
+
+// HICON -> BGRA（画进一块 32 位 DIB，透明底）
+bool HiconToBgra(HICON icon, int size, std::vector<uint8_t>& out, int* width, int* height,
+                 std::string* err) {
+    BITMAPINFO bi{};
+    bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bi.bmiHeader.biWidth = size;
+    bi.bmiHeader.biHeight = -size;
+    bi.bmiHeader.biPlanes = 1;
+    bi.bmiHeader.biBitCount = 32;
+    bi.bmiHeader.biCompression = BI_RGB;
+
+    HDC screen = GetDC(nullptr);
+    if (!screen) {
+        if (err) *err = "GetDC failed";
+        return false;
+    }
+    void* bits = nullptr;
+    HBITMAP dib = CreateDIBSection(screen, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
+    HDC mem = CreateCompatibleDC(screen);
+    if (!dib || !mem || !bits) {
+        if (dib) DeleteObject(dib);
+        if (mem) DeleteDC(mem);
+        ReleaseDC(nullptr, screen);
+        if (err) *err = "CreateDIBSection failed";
+        return false;
+    }
+    HGDIOBJ old = SelectObject(mem, dib);
+    PatBlt(mem, 0, 0, size, size, BLACKNESS);   // 全 0 = 全透明
+    const BOOL drawn = DrawIconEx(mem, 0, 0, icon, size, size, 0, nullptr, DI_NORMAL);
+    SelectObject(mem, old);
+    if (drawn) {
+        out.assign(static_cast<const uint8_t*>(bits),
+                   static_cast<const uint8_t*>(bits) + static_cast<size_t>(size) * size * 4);
+        *width = size;
+        *height = size;
+    }
+    DeleteObject(dib);
+    DeleteDC(mem);
+    ReleaseDC(nullptr, screen);
+    if (!drawn) {
+        if (err) *err = "DrawIconEx failed";
+        return false;
+    }
+    return true;
+}
+
+bool CheckSize(int size, std::string* err) {
+    if (size <= 0 || size > 1024) {
+        if (err) *err = "size must be 1..1024";
+        return false;
+    }
+    return true;
+}
+
+} // namespace
+
+bool ExtractFileIcon(const std::wstring& path, int size, IconImage& out, std::string* err) {
+    out = IconImage{};
+    if (path.empty()) {
+        if (err) *err = "path is empty";
+        return false;
+    }
+    if (!CheckSize(size, err)) return false;
+
+    ComInit com;
+    ComPtr<IShellItemImageFactory> factory;
+    HRESULT hr = SHCreateItemFromParsingName(path.c_str(), nullptr, IID_PPV_ARGS(factory.put()));
+    if (SUCCEEDED(hr)) {
+        SIZE want{size, size};
+        HBITMAP bmp = nullptr;
+        hr = factory->GetImage(want, SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK, &bmp);
+        if (SUCCEEDED(hr) && bmp) {
+            std::vector<uint8_t> bgra;
+            int w = 0;
+            int h = 0;
+            const bool ok = BitmapToBgra(bmp, &w, &h, bgra, err);
+            DeleteObject(bmp);
+            if (ok) {
+                Unpremultiply(bgra);
+                if (EncodePng(bgra.data(), w, h, out.png, err)) {
+                    out.width = w;
+                    out.height = h;
+                    return true;
+                }
+            }
+        }
+    }
+
+    // shell 不管的场景（没有 explorer、路径不是 shell 项）退回 ExtractIconEx
+    return ExtractIconAt(path, -1, size, out, err);
+}
+
+bool ExtractIconAt(const std::wstring& path, int index, int size, IconImage& out,
+                   std::string* err) {
+    out = IconImage{};
+    if (path.empty()) {
+        if (err) *err = "path is empty";
+        return false;
+    }
+    if (!CheckSize(size, err)) return false;
+
+    ComInit com;
+    HICON icon = nullptr;
+    const UINT got = ExtractIconExW(path.c_str(), index < 0 ? 0 : index, &icon, nullptr, 1);
+    if (got == 0 || !icon) {
+        if (err) *err = "no icon in file";
+        return false;
+    }
+
+    std::vector<uint8_t> bgra;
+    int w = 0;
+    int h = 0;
+    const bool ok = HiconToBgra(icon, size, bgra, &w, &h, err);
+    DestroyIcon(icon);
+    if (!ok) return false;
+
+    Unpremultiply(bgra);
+    if (!EncodePng(bgra.data(), w, h, out.png, err)) return false;
+    out.width = w;
+    out.height = h;
+    return true;
+}
+
+int CountIcons(const std::wstring& path) {
+    if (path.empty()) return 0;
+    ComInit com;
+    const UINT n = ExtractIconExW(path.c_str(), -1, nullptr, nullptr, 0);
+    return static_cast<int>(n);
 }
 
 } // namespace xgshell

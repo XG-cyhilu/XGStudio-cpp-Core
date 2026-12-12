@@ -141,6 +141,14 @@ if (TARGET XGNET::xgnet)
     target_link_libraries(xgt_net PRIVATE ws2_32)
 endif()
 
+if (TARGET XGIPC::xgipc)
+    xgt_add_test(ipc XGIPC::xgipc)
+endif()
+
+if (TARGET XGSYSTHEME::xgsystheme)
+    xgt_add_test(systheme XGSYSTHEME::xgsystheme)
+endif()
+
 if (TARGET XGCORE::xgcore)
     xgt_add_test(core XGCORE::xgcore)
 endif()

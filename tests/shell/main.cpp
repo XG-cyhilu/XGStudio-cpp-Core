@@ -1,4 +1,4 @@
-// Copyright 2026 XGstudio
+﻿// Copyright 2026 XGstudio
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -54,6 +54,42 @@ int main() {
     // elevation state is queryable without side effects
     bool elevated = xgshell::IsElevated();
     XGT_CHECK(elevated == true || elevated == false);
+
+    // 图标提取：拿一个必然存在的 exe 当样本
+    {
+        wchar_t windir[MAX_PATH] = {};
+        GetWindowsDirectoryW(windir, MAX_PATH);
+        const std::wstring exe = std::wstring(windir) + L"\\System32\\notepad.exe";
+        XGT_CHECK(GetFileAttributesW(exe.c_str()) != INVALID_FILE_ATTRIBUTES);
+
+        xgshell::IconImage icon;
+        std::string err;
+        XGT_CHECK_MSG(xgshell::ExtractFileIcon(exe, 32, icon, &err), err.c_str());
+        XGT_CHECK(icon.width > 0 && icon.height > 0);
+        XGT_CHECK(icon.png.size() > 100);
+        // PNG 魔数
+        if (icon.png.size() >= 8) {
+            XGT_CHECK(icon.png[0] == 0x89 && icon.png[1] == 'P' && icon.png[2] == 'N' &&
+                      icon.png[3] == 'G');
+        }
+
+        XGT_CHECK(xgshell::CountIcons(exe) > 0);
+
+        xgshell::IconImage indexed;
+        err.clear();
+        XGT_CHECK_MSG(xgshell::ExtractIconAt(exe, 0, 48, indexed, &err), err.c_str());
+        XGT_CHECK(indexed.width == 48 && indexed.height == 48);
+        XGT_CHECK(indexed.png.size() > 100);
+
+        // 参数与不存在路径
+        xgshell::IconImage bad;
+        XGT_CHECK(!xgshell::ExtractFileIcon(L"", 32, bad, &err));
+        XGT_CHECK(!xgshell::ExtractFileIcon(exe, 0, bad, &err));
+        XGT_CHECK(!xgshell::ExtractFileIcon(exe, 4096, bad, &err));
+        XGT_CHECK(!xgshell::ExtractFileIcon(L"Z:\\no_such_dir\\no_such.exe", 32, bad, &err));
+        XGT_CHECK(!xgshell::ExtractIconAt(L"Z:\\no_such_dir\\no_such.exe", 0, 32, bad, &err));
+        XGT_CHECK(xgshell::CountIcons(L"") == 0);
+    }
 
     XGT_FINISH("shell");
 }

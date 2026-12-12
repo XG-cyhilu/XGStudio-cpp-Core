@@ -46,7 +46,7 @@ if (MSVC)
 else()
     target_compile_options(xgshell PRIVATE -Wall -Wextra -finput-charset=UTF-8 -fexec-charset=UTF-8)
 endif()
-target_link_libraries(xgshell PUBLIC shell32 ole32 uuid advapi32 user32)
+target_link_libraries(xgshell PUBLIC shell32 ole32 uuid advapi32 user32 windowscodecs gdi32)
 set_target_properties(xgshell PROPERTIES DEBUG_POSTFIX d)
 
 if (XGSHELL_BUILD_DEMO)

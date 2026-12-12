@@ -33,6 +33,7 @@ int wmain() {
 | 已知目录 | `KnownFolder(Folder)` / `AppendPath` | `SHGetKnownFolderPath`，Temp 走 `GetTempPathW` |
 | Shell 动作 | `OpenUrl` / `OpenFile` / `OpenFolder` / `RevealInExplorer` | 后者等价于"打开所在文件夹并选中该文件" |
 | 权限 | `IsElevated()` / `RelaunchElevated(args)` | 后者 `ShellExecuteW(runas)`，用户取消返回 false |
+| 图标 | `ExtractFileIcon(path, size, IconImage&)` / `ExtractIconAt(path, index, size, ...)` / `CountIcons(path)` | 输出 PNG 字节；主路径 `IShellItemImageFactory`，取不到退回 `ExtractIconExW` |
 
 ## 设计取舍
 
@@ -44,6 +45,27 @@ int wmain() {
   激活通道是消息专用窗口（`HWND_MESSAGE`），不会出现在任务栏或 Alt+Tab 里。
 - **公开头零 Windows 依赖**。只前置声明 `HWND`，`HICON` 用 `void*` 传递，调用方不需要先包含
   `windows.h`，也不会被 `min/max` 宏污染。
+- **图标走 shell 而不是自己解 PE**。`IShellItemImageFactory` 给出的就是资源管理器里那张图，
+  `.lnk` 会自动解析到目标、文件夹会拿到文件夹图标、`.ico` 会挑最接近的尺寸；
+  没有 explorer 的场景才退回 `ExtractIconExW` 按序号取。输出统一是 PNG 字节，调用方自己决定
+  存盘还是喂给 GPU 纹理。
+
+## 图标提取
+
+```cpp
+xgshell::IconImage icon;
+std::string err;
+if (xgshell::ExtractFileIcon(L"C:\\path\\app.exe", 32, icon, &err)) {
+    // icon.png 是完整的 PNG 文件内容，icon.width/height 是实际尺寸（可能比 32 大）
+}
+int n = xgshell::CountIcons(L"C:\\path\\app.exe");   // 有几个图标
+xgshell::ExtractIconAt(L"C:\\path\\app.exe", 0, 48, icon, &err);  // 按序号取
+```
+
+- `size` 是期望边长（1..1024）。shell 会返回最接近的尺寸，所以 `ExtractFileIcon` 的结果可能
+  比要求的更大；`ExtractIconAt` 则严格按 `size` 缩放（`DrawIconEx`）。
+- shell 给的 alpha 是预乘的，写 PNG 前会反预乘，直接贴到带 alpha 的合成里不会发黑。
+- 每次调用都会建一次 shell item 并编码 PNG，几百个图标批量取的时候建议自己加缓存。
 
 ## 示例
 
