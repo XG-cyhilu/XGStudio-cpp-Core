@@ -30,6 +30,11 @@
   agent，在目标进程里用同一套 `InlineHook` 改导出函数或绝对地址，行为为"计数透传"或"计数后改返回值"，
   调用次数通过 `ReadProcessMemory` 从目标进程读；卸载时先恢复原字节、等在途调用退出再释放 trampoline。
   参数块协议、PE 导出解析、32/64 位数校验都在库内完成，不需要 map 文件。
+- **XGHOOK 键盘钩子**（`modHook/`）：新增 `KeyboardHook`（`WH_KEYBOARD_LL`）与 `KeyboardHookGlobal`
+  （`WH_KEYBOARD` + `xghook_kbd.dll`）。只拦用户点名的"单独按下"的键，组合键一律放行（拦住 Win 时
+  `Win + V` 照常）；低级钩子把被拦的修饰键先吞下、发现后续按键就用 `SendInput` 补发，
+  高级钩子拿不到注入标志、补发会自我循环，因此只拦非修饰键。名单走共享内存 `Local\xghook_kbd_cfg_v1`，
+  装好之后可以改名单而不重装钩子。
 - **XGDECODE**（`modDecode/`）：解码工具箱。文本层做 UTF-8/UTF-16/代码页互转与 hex/base32/URL/HTML/C 转义；
   二进制层提供带边界检查的 `ByteReader`/`ByteWriter`、LEB128、MSB 位读与 `HexDump`；反混淆层有
   XOR（定长密钥/自动猜单字节）与 RC4；媒体层按文件头读出图片/视频/音频的宽高、时长、声道、采样率与编码，

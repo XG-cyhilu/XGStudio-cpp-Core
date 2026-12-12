@@ -24,7 +24,7 @@ Apache-2.0 许可与构建约定（C++17、MSVC `/utf-8`、UTF-8 BOM 源码、CM
 | `modSecure/` | XGSECURE | `XGSECURE::xgsecure` | 编解码与密钥材料（CNG）：Base64 / Base64Url、密码学随机、HMAC-SHA256、AES-256-GCM 密封、PBKDF2-HMAC-SHA256 |
 | `modShell/` | XGSHELL | `XGSHELL::xgshell` | Windows 桌面壳集成：单实例互斥 + 激活已有窗口、协议/文件关联（HKCU）、IShellLink 快捷方式、开机自启、托盘、已知文件夹、资源管理器动作、提权重启 |
 | `modCrash/` | XGCRASH | `XGCRASH::xgcrash` | 崩溃转储：SEH / `std::terminate` / 可选 VEH 三路汇到 `MiniDumpWriteDump`，固定目录 + 保留最近 N 个 + 写完回调 |
-| `modHook/` | XGHOOK | `XGHOOK::xghook` | API Hook：内联 detour（指令搬迁 + 近地址 trampoline + 线程冻结、RIP/rel32 重算）、IAT 槽位替换，以及跨进程版 `RemoteHook`（注入自带的 `xghook_remote.dll`，在目标里挂同一套内联 Hook，支持计数/改返回值），RAII 挂载/停用/卸载 |
+| `modHook/` | XGHOOK | `XGHOOK::xghook` | API Hook：内联 detour（指令搬迁 + 近地址 trampoline + 线程冻结、RIP/rel32 重算）、IAT 槽位替换，跨进程版 `RemoteHook`（注入自带的 `xghook_remote.dll`，在目标里挂同一套内联 Hook，支持计数/改返回值），以及键盘钩子 `KeyboardHook`（`WH_KEYBOARD_LL`）/ `KeyboardHookGlobal`（`WH_KEYBOARD` + `xghook_kbd.dll`，只拦单键、组合键放行），RAII 挂载/停用/卸载 |
 | `modDecode/` | XGDECODE | `XGDECODE::xgdecode` | 解码工具箱：UTF-8/代码页与 hex/base32/URL/HTML/C 转义、ByteReader/varint/位读、XOR/RC4 反混淆、图片/视频/音频头解析 + WIC 图片解码与 PNG 编码 |
 | `modCore/` | XGCORE | `XGCORE::xgcore` | 聚合头 `<xgcore/xgcore.h>`（`__has_include` 收拢已构建模块）+ 版本宏与运行期版本/构建时间/已编译模块清单 |
 
@@ -113,6 +113,7 @@ ctest --test-dir .build -C Release --output-on-failure
 | `xgt_hook` | 内联挂载/直调 trampoline/停用启用/卸载/重复挂载、空参数报错、IAT 槽位替换与恢复 |
 | `xgt_hook_remote_agent` | 进程内直调 agent 导出：计数、`Return` 改返回值、并发线程狂调时的挂/摘稳定性、参数校验 |
 | `xgt_hook_remote` | 真起目标进程注入 agent：按名挂/按地址挂、计数增长、摘链后恢复、`Return` 后目标进程行为、错误文案 |
+| `xgt_keyboard` | 键盘钩子：判定状态机（单键拦截、组合键放行、被拦修饰键的补发、自动重复、注入事件同步、高级模式不拦修饰键）、低级/高级钩子的安装卸载、DLL 钩子函数的拦截与放行 |
 | `xgt_decode` | UTF-8 校验与修复、hex/base32/URL/HTML/C 转义、ByteReader/varint/位读、XOR/RC4、十余种媒体头、WIC PNG 往返 |
 | `xgt_net` | 百分号/query 编解码、`HasHeader`/`Response::Header`、自建回环 HTTP 服务上的真实请求 |
 | `xgt_core` | 聚合头单 TU 编译、版本与模块清单、跨模块 parse→写盘→读回→哈希 |

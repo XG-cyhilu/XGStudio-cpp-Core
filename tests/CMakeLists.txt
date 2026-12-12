@@ -84,6 +84,53 @@ if (TARGET XGHOOK::xghook)
     xgt_add_test(hook XGHOOK::xghook)
 endif()
 
+# 键盘钩子：低级（LL）+ 高级（WH_KEYBOARD + DLL）
+if (TARGET XGHOOK::xghook AND TARGET xghook_kbd)
+    add_executable(xgt_keyboard hook/keyboard.cpp)
+    target_link_libraries(xgt_keyboard PRIVATE XGHOOK::xghook)
+    target_include_directories(xgt_keyboard PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_compile_definitions(xgt_keyboard PRIVATE
+        UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS
+        XGT_KBD_DLL="$<TARGET_FILE:xghook_kbd>")
+    if (MSVC)
+        target_compile_options(xgt_keyboard PRIVATE /utf-8 /W3)
+    else()
+        target_compile_options(xgt_keyboard PRIVATE -Wall -Wextra -finput-charset=UTF-8 -fexec-charset=UTF-8)
+    endif()
+    add_dependencies(xgt_keyboard xghook_kbd)
+    add_test(NAME xgt_keyboard COMMAND xgt_keyboard)
+    set_tests_properties(xgt_keyboard PROPERTIES TIMEOUT 120)
+endif()
+
+# 跨进程 Hook：agent DLL + 一个被挂钩的目标进程，只有两个目标都在才注册。
+if (TARGET XGHOOK::xghook AND TARGET xghook_remote)
+    add_executable(xgt_hook_target hook/remote_target.cpp)
+    add_executable(xgt_hook_remote hook/remote.cpp)
+    add_executable(xgt_hook_remote_agent hook/remote_agent.cpp)
+    target_link_libraries(xgt_hook_remote PRIVATE XGHOOK::xghook)
+    target_link_libraries(xgt_hook_remote_agent PRIVATE XGHOOK::xghook)
+    target_include_directories(xgt_hook_remote PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_compile_definitions(xgt_hook_remote_agent PRIVATE
+        XGT_REMOTE_DLL="$<TARGET_FILE:xghook_remote>")
+    add_dependencies(xgt_hook_remote_agent xghook_remote)
+    foreach (tgt xgt_hook_target xgt_hook_remote xgt_hook_remote_agent)
+        target_compile_definitions(${tgt} PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
+        if (MSVC)
+            target_compile_options(${tgt} PRIVATE /utf-8 /W3)
+        else()
+            target_compile_options(${tgt} PRIVATE -Wall -Wextra -finput-charset=UTF-8 -fexec-charset=UTF-8)
+        endif()
+    endforeach()
+    target_compile_definitions(xgt_hook_remote PRIVATE
+        XGT_REMOTE_DLL="$<TARGET_FILE:xghook_remote>"
+        XGT_REMOTE_TARGET="$<TARGET_FILE:xgt_hook_target>")
+    add_dependencies(xgt_hook_remote xghook_remote xgt_hook_target)
+    add_test(NAME xgt_hook_remote COMMAND xgt_hook_remote)
+    set_tests_properties(xgt_hook_remote PROPERTIES TIMEOUT 120)
+    add_test(NAME xgt_hook_remote_agent COMMAND xgt_hook_remote_agent)
+    set_tests_properties(xgt_hook_remote_agent PROPERTIES TIMEOUT 120)
+endif()
+
 if (TARGET XGDECODE::xgdecode)
     xgt_add_test(decode XGDECODE::xgdecode)
 endif()

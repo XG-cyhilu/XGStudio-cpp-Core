@@ -7,6 +7,8 @@
 | `InlineHook` | 把函数头改成跳转，原函数从 trampoline 继续可调 | 不用改源码、不用重链接 |
 | `IatHook` | 换本进程某个模块导入表里的一个函数指针 | 一个字节的代码都不改 |
 | `RemoteHook` | 注入 `xghook_remote.dll`，在目标进程里做上面那件事 | 调用方不用自己写注入器 |
+| `KeyboardHook` | 低级键盘钩子（`WH_KEYBOARD_LL`），按名单吞键 | 不碰别的进程 |
+| `KeyboardHookGlobal` | 高级键盘钩子（`WH_KEYBOARD` + `xghook_kbd.dll`），全系统生效 | 名单走共享内存，动态改 |
 
 ```cpp
 #include <xghook/xghook.h>
@@ -94,6 +96,41 @@ FF 25 00 00 00 00 <tramp>  jmp qword ptr [rip+0]
 字节是手写的，`je` 的位移和 `cmp` 的 RIP 相对位移都按"指令末尾"算，改这段务必对着
 `tests/hook/remote_agent` 里的并发测试跑一遍。
 
+## 键盘钩子
+
+只拦"单独按下"的键，组合键一律放行：名单里写 `VK_LWIN`，单按 Win 被吃掉，`Win + V` 照常。
+拿到注入标志的只有低级钩子，所以两档能力不一样：
+
+```cpp
+#include <xghook/keyboard.h>
+
+// 低级：本线程所在桌面生效，可以连修饰键一起拦
+xghook::KeyboardHook kb;
+std::string err;
+if (!kb.Start({VK_LWIN}, &err)) { /* err 里是 SetWindowsHookEx 的错误码 */ }
+uint64_t blocked = kb.Blocked();   // 到目前吞掉多少次
+kb.Stop();
+
+// 高级：装进系统钩子链，所有 GUI 进程都过一遍
+xghook::KeyboardHookGlobal kbAll;
+kbAll.Start(L"D:\\path\\xghook_kbd.dll", {VK_LWIN, VK_F24}, &err);
+kbAll.Stop();
+```
+
+判定规则（`src/keyboard_filter.h` 的 `KeyFilter`）：
+
+- 被拦的键按下时，如果已经有**别的**修饰键按着（Ctrl/Alt/Shift/Win），算组合键，放行。
+- 低级钩子遇到被拦的修饰键，先吞掉不告诉系统，同时记为"待定"；如果接下来冒出别的按键，
+  立刻 `SendInput` 把那个 `keydown` 补出去，让 `Win + V` 变成真正的组合键；如果到抬起都没有
+  后续按键，就静静地吞掉，什么都不发。
+- 只补发按下的修饰键，抬起时也补发一次 `keyup`，系统那边的按键状态不会残留。
+- 高级钩子（`WH_KEYBOARD`）的 `lParam` 里没有"这是注入事件"的标志位，补发会被自己再拦一次，
+  自己吞自己。所以高级模式**不拦修饰键**：名单里写 `VK_LWIN` 也不会生效，只能拦普通键。
+- 自动重复会一直吞；注入事件只用来同步按键状态（`NoteDown` / `NoteUp`），不参与判定。
+
+高级钩子的名单在共享内存里（`Local\xghook_kbd_cfg_v1`，结构见 `src/kbd_proto.h`），
+DLL 懒打开、只在 `version` 变化时重读，所以同一个 `Start` 之后还能改名单，不用重装钩子。
+
 ## 边界
 
 - 只支持同位数进程：x64 库改 x64 模块，x86 库改 x86 模块；跨位数会被 `Attach` 拒掉。
@@ -105,13 +142,19 @@ FF 25 00 00 00 00 <tramp>  jmp qword ptr [rip+0]
 - 线程冻结是"挂起全部其他线程"的粗粒度做法，不要在实时性极高的线程里频繁 Enable/Disable。
 - `InlineHook` 的目标函数至少要有 x64 14 / x86 5 字节可搬迁的完整指令；太短的叶子函数会失败。
 - Hook 是侵入性的：先确认目标模块的位数、调用约定和参数，再决定 detour 的签名。
+- 键盘钩子的补发依赖 `SendInput`，对以管理员权限运行的前台窗口无效（UIPI 拦截注入），
+  这时"拦 Win 单按、放行 Win+V"会退化成修饰键也不拦。
+- `WH_KEYBOARD_LL` 有 `LowLevelHooksTimeout` 限制，钩子回调里不能干重活；这里只做查表判定和
+  一次 `SendInput`，超时上限（默认 300 ms）足够。
+- `KeyboardHookGlobal` 需要 DLL 位数与调用方一致；DLL 会被系统映射进每个装了钩子的 GUI 进程，
+  32 位进程要单独编译一份 32 位 DLL。
 
 ## 构建与测试
 
 ```powershell
 cmake -S . -B build -A x64 -DCPPLOCLIB_BUILD_TESTS=ON
 cmake --build build --config Release --parallel
-ctest --test-dir build -C Release -R xgt_hook --output-on-failure
+ctest --test-dir build -C Release -R "xgt_hook|xgt_keyboard" --output-on-failure
 ```
 
 - `xgt_hook`：内联挂载/直调 trampoline/停用启用/卸载/重复挂载、空参数报错，IAT 挂钩
@@ -120,3 +163,6 @@ ctest --test-dir build -C Release -R xgt_hook --output-on-failure
   验证并发下挂/摘不炸、计数正确、`Return` 模式改返回值。
 - `xgt_hook_remote`：真起一个 `xgt_hook_target.exe`，注入 agent 改它的导出函数，
   通过共享内存观察目标进程的返回值与累加和，覆盖按名挂、按地址挂、`Return` 模式、错误路径。
+- `xgt_keyboard`：不合成真实按键，直接喂事件给判定状态机（单键、组合键、被拦修饰键的补发、
+  自动重复、注入事件同步、高级模式不拦修饰键），再真装一遍低级/高级钩子并调 `xghook_kbd.dll`
+  里的钩子函数，验证名单内返回 1、名单外返回 0、停用后一律放行。
