@@ -26,6 +26,10 @@
   `E9 rel32`，把被覆盖的完整指令搬到 ±2 GB 内的 trampoline 并重算 RIP 相对/rel32；改字节前挂起其余线程，
   停在被改区域的指令指针会同步挪到 trampoline。`IatHook` 只替换本进程某个模块导入表的槽位，不动代码。
   两者都是 RAII，支持停用/启用/重复挂载，失败时 `err` 带原因。
+- **XGHOOK 跨进程**（`modHook/`）：新增 `xghook_remote.dll`（agent）与 `RemoteHook`。调用方按 pid 注入
+  agent，在目标进程里用同一套 `InlineHook` 改导出函数或绝对地址，行为为"计数透传"或"计数后改返回值"，
+  调用次数通过 `ReadProcessMemory` 从目标进程读；卸载时先恢复原字节、等在途调用退出再释放 trampoline。
+  参数块协议、PE 导出解析、32/64 位数校验都在库内完成，不需要 map 文件。
 - **XGDECODE**（`modDecode/`）：解码工具箱。文本层做 UTF-8/UTF-16/代码页互转与 hex/base32/URL/HTML/C 转义；
   二进制层提供带边界检查的 `ByteReader`/`ByteWriter`、LEB128、MSB 位读与 `HexDump`；反混淆层有
   XOR（定长密钥/自动猜单字节）与 RC4；媒体层按文件头读出图片/视频/音频的宽高、时长、声道、采样率与编码，

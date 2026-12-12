@@ -33,7 +33,7 @@ if (MINGW)
     add_link_options(-static)
 endif()
 
-add_library(xghook STATIC src/xghook.cpp)
+add_library(xghook STATIC src/xghook.cpp src/remote/client.cpp)
 add_library(XGHOOK::xghook ALIAS xghook)
 
 target_compile_features(xghook PUBLIC cxx_std_17)
@@ -46,7 +46,21 @@ if (MSVC)
 else()
     target_compile_options(xghook PRIVATE -Wall -Wextra -finput-charset=UTF-8 -fexec-charset=UTF-8)
 endif()
-set_target_properties(xghook PROPERTIES DEBUG_POSTFIX d)
+set_target_properties(xghook PROPERTIES DEBUG_POSTFIX d POSITION_INDEPENDENT_CODE ON)
+
+# 跨进程 agent：注入目标进程后在里面挂本地 Hook，只导出 Install/Uninstall 两个入口。
+add_library(xghook_remote SHARED src/remote/agent.cpp)
+set_target_properties(xghook_remote PROPERTIES
+    PREFIX ""
+    OUTPUT_NAME "xghook_remote"
+    POSITION_INDEPENDENT_CODE ON)
+target_link_libraries(xghook_remote PRIVATE XGHOOK::xghook)
+target_compile_definitions(xghook_remote PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
+if (MSVC)
+    target_compile_options(xghook_remote PRIVATE /utf-8 /W3)
+else()
+    target_compile_options(xghook_remote PRIVATE -Wall -Wextra -finput-charset=UTF-8 -fexec-charset=UTF-8)
+endif()
 
 if (XGHOOK_BUILD_DEMO)
     add_executable(xghook_demo demo/main.cpp)
@@ -63,7 +77,7 @@ if (XGHOOK_BUILD_DEMO)
 endif()
 
 include(GNUInstallDirs)
-install(TARGETS xghook EXPORT XGHOOKTargets
+install(TARGETS xghook xghook_remote EXPORT XGHOOKTargets
         ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
         RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(DIRECTORY include/xghook DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
