@@ -143,7 +143,13 @@ public:
     bool Send(uint32_t clientId, const Message& message, std::string* err = nullptr);
 
     // 发给所有在线客户端，返回实际发出去的条数（中途断开的会跳过并计数）。
+    // 对慢消费者是阻塞写：对方不读、管道缓冲又满了，调用方就会停在 WriteFile 上。
     size_t Broadcast(const Message& message, std::string* err = nullptr);
+
+    // 异步广播：把消息塞进每个客户端的发送队列就返回，不等待对端读取；
+    // 返回实际排上队的客户端数。每个客户端最多排 64 条，满了的客户端会被跳过；
+    // 队列由该连接的写线程按顺序发出。大块数据推送给多个消费者时用它，不会卡住调用方。
+    size_t BroadcastAsync(const Message& message);
 
     // 主动断开一个客户端。
     void Disconnect(uint32_t clientId);

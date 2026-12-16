@@ -18,6 +18,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -195,6 +196,70 @@ bool ExtractFileIconRgba(const std::wstring& path, int size, IconRgba& out,
 
 // 窗口图标：WM_GETICON(ICON_BIG) -> WM_GETICON(ICON_SMALL) -> 窗口类的 GCLP_HICON。
 bool WindowIconRgba(void* hwnd, int size, IconRgba& out, std::string* err = nullptr);
+
+// 文件缩略图（图片、视频、文档预览）：走 IShellItemImageFactory 的 THUMBNAILONLY，
+// 返回的是缩略图而不是图标；拿不到缩略图返回 false（要退回图标请再调 ExtractFileIconRgba）。
+// width / height 是期望尺寸（1..1024），实际结果可能不一样。
+bool ExtractFileThumbnailRgba(const std::wstring& path, int width, int height, IconRgba& out,
+                              std::string* err = nullptr);
+
+// 图标缓存：按 (路径, 尺寸) 记住上一次取到的 RGBA，最近最少使用的先淘汰。线程安全。
+// 桌面、任务栏这类一次要画几十上百个图标的地方用它，省掉反复建 shell item。
+class IconCache {
+public:
+    explicit IconCache(size_t capacity = 256);
+    ~IconCache();
+    IconCache(const IconCache&) = delete;
+    IconCache& operator=(const IconCache&) = delete;
+
+    void SetCapacity(size_t capacity);
+    size_t Capacity() const;
+    size_t Size() const;
+    void Clear();
+
+    // 命中直接拷出来；没命中就提取一次并存进去。提取失败时 err 带原因。
+    bool Get(const std::wstring& path, int size, IconRgba& out, std::string* err = nullptr);
+
+    uint64_t Hits() const;
+    uint64_t Misses() const;
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+
+// ---------------- 任务栏 ----------------
+// ITaskbarList3 的薄封装：进度条、覆盖图标、缩略图提示。需要在有消息循环的线程上用。
+// 系统没任务栏（无 explorer、无交互桌面）时 Valid() 为 false，各方法返回 false。
+enum class TaskbarState {
+    NoProgress = 0,
+    Indeterminate = 1,
+    Normal = 2,
+    Error = 4,
+    Paused = 8,
+};
+
+class Taskbar {
+public:
+    Taskbar();
+    ~Taskbar();
+    Taskbar(const Taskbar&) = delete;
+    Taskbar& operator=(const Taskbar&) = delete;
+
+    bool Valid() const;
+
+    // completed / total：total == 0 等同于清除进度。
+    bool SetProgress(void* hwnd, uint64_t completed, uint64_t total);
+    bool SetProgressState(void* hwnd, TaskbarState state);
+    // hicon 交给任务栏显示，本类不接管所有权（不会 DestroyIcon）。
+    bool SetOverlayIcon(void* hwnd, void* hicon, const std::wstring& tooltip);
+    bool ClearOverlayIcon(void* hwnd);
+    bool SetThumbnailTooltip(void* hwnd, const std::wstring& tip);
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
 
 // ---------------- 权限 ----------------
 bool IsElevated();

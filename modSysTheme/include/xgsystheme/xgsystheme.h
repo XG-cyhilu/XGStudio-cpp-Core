@@ -123,6 +123,7 @@ double ScaleForWindow(void* hwnd);
 //   WM_DWMCOLORIZATIONCOLORCHANGED         DWM 着色色
 //   WM_DISPLAYCHANGE / WM_POWERBROADCAST   分辨率、显示器插拔、电源状态
 //   WM_THEMECHANGED / WM_SYSCOLORCHANGE    主题包、系统颜色
+//   WM_WTSSESSION_CHANGE (LOCK / UNLOCK)   锁屏 / 解锁（锁屏期间可能换过主题）
 // 收到后等 150 ms 合并，重新取一份 Snapshot，在监视线程上回调。
 //
 // 回调里拿到的是新快照，不要在里面直接摸窗口；跨线程要切到 UI 线程的话，把快照塞进

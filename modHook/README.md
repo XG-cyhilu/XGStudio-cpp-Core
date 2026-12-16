@@ -9,6 +9,8 @@
 | `RemoteHook` | 注入 `xghook_remote.dll`，在目标进程里做上面那件事 | 调用方不用自己写注入器 |
 | `KeyboardHook` | 低级键盘钩子（`WH_KEYBOARD_LL`），按名单吞键 | 不碰别的进程 |
 | `KeyboardHookGlobal` | 高级键盘钩子（`WH_KEYBOARD` + `xghook_kbd.dll`），全系统生效 | 名单走共享内存，动态改 |
+| `MouseHook` | 低级鼠标钩子（`WH_MOUSE_LL`），按名单吞鼠标键 | 不碰别的进程 |
+| `MouseHookGlobal` | 高级鼠标钩子（`WH_MOUSE` + `xghook_mouse.dll`），全系统生效 | 名单走共享内存，动态改 |
 
 ```cpp
 #include <xghook/xghook.h>
@@ -131,6 +133,33 @@ kbAll.Stop();
 高级钩子的名单在共享内存里（`Local\xghook_kbd_cfg_v1`，结构见 `src/kbd_proto.h`），
 DLL 懒打开、只在 `version` 变化时重读，所以同一个 `Start` 之后还能改名单，不用重装钩子。
 
+## 鼠标钩子
+
+和键盘同一套规则：只拦"单独按下"的鼠标键，Ctrl/Shift/Alt/Win 任一个按着的时候算组合键，放行。
+
+```cpp
+#include <xghook/mouse.h>
+
+// 低级：全系统生效，不需要 DLL
+xghook::MouseHook ms;
+std::string err;
+if (!ms.Start({xghook::MouseButton::Middle, xghook::MouseButton::X2}, &err)) { /* 错误码在 err */ }
+uint64_t blocked = ms.Blocked();
+ms.Stop();
+
+// 高级：需要 xghook_mouse.dll（位数与调用方一致）
+xghook::MouseHookGlobal msAll;
+msAll.Start(L"D:\\path\\xghook_mouse.dll", {xghook::MouseButton::Middle}, &err);
+```
+
+- 可拦的键：`Left` / `Right` / `Middle` / `X1` / `X2`（对应 `MouseButton` 0..4）。
+- 鼠标键本身不是修饰键，所以不需要键盘那套"延后 + 补发"：按下那一刻没有键盘修饰键就吞掉
+  这次按下和对应的抬起，有修饰键就整对放行。
+- 低级钩子放行带 `LLMHF_INJECTED` 的事件（`SendInput`、触摸板/笔模拟的点击），不会拦到程序
+  自己合成的点击；高级钩子（`WH_MOUSE`）的 `lParam` 没有注入标志，不做这层过滤。
+- 高级钩子名单在共享内存 `Local\xghook_mouse_cfg_v1`（`src/mouse_proto.h`），同样只在 `version`
+  变化时重读。
+
 ## 边界
 
 - 只支持同位数进程：x64 库改 x64 模块，x86 库改 x86 模块；跨位数会被 `Attach` 拒掉。
@@ -147,14 +176,16 @@ DLL 懒打开、只在 `version` 变化时重读，所以同一个 `Start` 之�
 - `WH_KEYBOARD_LL` 有 `LowLevelHooksTimeout` 限制，钩子回调里不能干重活；这里只做查表判定和
   一次 `SendInput`，超时上限（默认 300 ms）足够。
 - `KeyboardHookGlobal` 需要 DLL 位数与调用方一致；DLL 会被系统映射进每个装了钩子的 GUI 进程，
-  32 位进程要单独编译一份 32 位 DLL。
+  32 位进程要单独编译一份 32 位 DLL。`MouseHookGlobal` 与 `xghook_mouse.dll` 同理。
+- 低级鼠标钩子用 `GetAsyncKeyState` 判断组合键修饰键（Ctrl/Shift/Alt/Win），只认键盘修饰键；
+  `Ctrl + 中键` 放行，单按中键吞掉。
 
 ## 构建与测试
 
 ```powershell
 cmake -S . -B build -A x64 -DCPPLOCLIB_BUILD_TESTS=ON
 cmake --build build --config Release --parallel
-ctest --test-dir build -C Release -R "xgt_hook|xgt_keyboard" --output-on-failure
+ctest --test-dir build -C Release -R "xgt_hook|xgt_keyboard|xgt_mouse" --output-on-failure
 ```
 
 - `xgt_hook`：内联挂载/直调 trampoline/停用启用/卸载/重复挂载、空参数报错，IAT 挂钩
@@ -166,3 +197,6 @@ ctest --test-dir build -C Release -R "xgt_hook|xgt_keyboard" --output-on-failure
 - `xgt_keyboard`：不合成真实按键，直接喂事件给判定状态机（单键、组合键、被拦修饰键的补发、
   自动重复、注入事件同步、高级模式不拦修饰键），再真装一遍低级/高级钩子并调 `xghook_kbd.dll`
   里的钩子函数，验证名单内返回 1、名单外返回 0、停用后一律放行。
+- `xgt_mouse`：消息到按钮号的映射、鼠标判定状态机（按下/抬起成对吞、组合键放行、名单外放行），
+  再真装一遍低级/高级鼠标钩子并调 `xghook_mouse.dll` 里的钩子函数，验证名单内返回 1、
+  名单外返回 0、停用后一律放行。

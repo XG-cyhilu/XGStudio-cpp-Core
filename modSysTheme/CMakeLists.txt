@@ -46,7 +46,7 @@ if (MSVC)
 else()
     target_compile_options(xgsystheme PRIVATE -Wall -Wextra -finput-charset=UTF-8 -fexec-charset=UTF-8)
 endif()
-target_link_libraries(xgsystheme PUBLIC user32 advapi32)
+target_link_libraries(xgsystheme PUBLIC user32 advapi32 wtsapi32)
 set_target_properties(xgsystheme PROPERTIES DEBUG_POSTFIX d)
 
 if (XGSYSTHEME_BUILD_DEMO)

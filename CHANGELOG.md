@@ -61,6 +61,21 @@
 
 ### 新增能力
 
+- **XGHOOK 鼠标钩子**（`modHook/`）：`MouseHook`（`WH_MOUSE_LL`）与 `MouseHookGlobal`（`WH_MOUSE` +
+  `xghook_mouse.dll`），名单支持 `Left` / `Right` / `Middle` / `X1` / `X2`。和键盘同一套规则：只拦
+  单独按下的鼠标键，Ctrl/Shift/Alt/Win 任一按着时算组合键放行；按下被吞则对应抬起也吞。
+  低级钩子放行 `LLMHF_INJECTED` 合成事件；高级钩子名单走共享内存 `Local\xghook_mouse_cfg_v1`。
+- **XGSHELL 缩略图 / 图标缓存 / 任务栏**（`modShell/`）：`ExtractFileThumbnailRgba` 走
+  `IShellItemImageFactory` 的 `SIIGBF_THUMBNAILONLY` 输出 RGBA（拿不到返回 false，不退成图标）；
+  `IconCache` 线程安全 LRU 按 (路径, 尺寸) 缓存图标、`Hits`/`Misses` 可查；`Taskbar` 封装
+  `ITaskbarList3` 的进度条、覆盖图标与缩略图提示，无任务栏环境 `Valid()` 为 false 且方法安全返回 false。
+- **XGIPC 异步广播**（`modIpc/`）：新增 `Server::BroadcastAsync(msg)`——消息排进每个客户端的发送队列
+  立即返回（不卡慢消费者），每客户端上限 64 条（满了跳过），由每连接独立的写线程按序发出。
+  `Connection::Send` 改为 Overlapped + 分片等待，`Interrupt()` 能叫醒卡在满管道写里的写线程；
+  `Disconnect`/`Stop` 会先等读、写线程都退出再关句柄。
+- **XGSYSTHEME 锁屏/解锁通知**（`modSysTheme/`）：`ThemeWatcher` 注册
+  `WTSRegisterSessionNotification`，收到 `WM_WTSSESSION_CHANGE` 的 `WTS_SESSION_LOCK` /
+  `WTS_SESSION_UNLOCK` 时也会防抖重读并回调（锁屏期间可能换过主题，解锁回来立刻跟上）。
 - **fuzz**（`fuzz/`）：`CPPLOCLIB_BUILD_FUZZ=ON` 时编译三个目标，分别覆盖 XGCFG 解析与 Dump 往返、
   XGNET 的 gzip 解码、XGPATCH 的补丁解析与应用。MSVC 下用内置变异循环跑（可当 ctest 冒烟），
   `CPPLOCLIB_FUZZ_USE_LIBFUZZER=ON` + Clang 时切换为 libFuzzer + ASan。默认关闭，CI 不受影响。

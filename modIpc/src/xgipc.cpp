@@ -24,6 +24,7 @@
 #include <cstdio>
 #include <cstring>
 #include <deque>
+#include <memory>
 #include <mutex>
 #include <thread>
 #include <tuple>
@@ -162,8 +163,11 @@ struct ServerAccess;
 
 struct Connection::Impl {
     HANDLE pipe = INVALID_HANDLE_VALUE;
-    HANDLE event = nullptr;
+    HANDLE event = nullptr;    // 读用的 OVERLAPPED 事件
+    HANDLE wevent = nullptr;   // 写用的 OVERLAPPED 事件
     uint32_t peerPid = 0;
+    // Interrupt() 每调一次加一；阻塞中的写靠它发现"刚才那一刀正好砍在发起写之前"
+    std::atomic<uint32_t> cancelEpoch{0};
 
     std::mutex writeMu;
     std::mutex readMu;
@@ -180,6 +184,10 @@ struct Connection::Impl {
             ::CloseHandle(event);
             event = nullptr;
         }
+        if (wevent) {
+            ::CloseHandle(wevent);
+            wevent = nullptr;
+        }
         rx.clear();
     }
 };
@@ -190,9 +198,10 @@ struct ServerAccess {
         conn.impl_.reset(new Connection::Impl());
         conn.impl_->pipe = pipe;
         conn.impl_->event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-        if (!conn.impl_->event) {
+        conn.impl_->wevent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        if (!conn.impl_->event || !conn.impl_->wevent) {
             SetErr(err, "CreateEvent failed", GetLastError());
-            ::CloseHandle(pipe);
+            conn.impl_.reset();   // Close() 会关掉管道和已经建好的那个事件
             return Connection();
         }
         conn.impl_->peerPid = pid;
@@ -217,8 +226,74 @@ void Connection::Close() {
 }
 
 void Connection::Interrupt() {
-    if (Valid()) CancelIoEx(impl_->pipe, nullptr);
+    if (!Valid()) return;
+    impl_->cancelEpoch.fetch_add(1);
+    CancelIoEx(impl_->pipe, nullptr);
 }
+
+namespace {
+
+// 带取消感知的写：Overlapped + 分片等待，既能被 Interrupt() 从外面叫醒（服务端踢人/停机时
+// 写线程可能正卡在满管道的写里），也补上了"取消恰好发生在发起写之前"的窗口。
+bool WriteChunk(HANDLE pipe, HANDLE ev, const std::atomic<uint32_t>& epoch, const uint8_t* data,
+                size_t size, std::string* err) {
+    size_t sent = 0;
+    while (sent < size) {
+        const uint32_t myEpoch = epoch.load();
+        const DWORD want = static_cast<DWORD>(size - sent);
+        OVERLAPPED ov{};
+        ov.hEvent = ev;
+        ResetEvent(ev);
+        DWORD wrote = 0;
+        const BOOL ok = WriteFile(pipe, data + sent, want, &wrote, &ov);
+        if (!ok) {
+            const DWORD code = GetLastError();
+            if (code != ERROR_IO_PENDING) {
+                if (IsClosedError(code)) {
+                    SetErr(err, "peer closed", code);
+                } else {
+                    SetErr(err, "WriteFile failed", code);
+                }
+                return false;
+            }
+            for (;;) {
+                const DWORD w = WaitForSingleObject(ev, kWaitSliceMs);
+                if (w == WAIT_OBJECT_0) break;
+                if (w != WAIT_TIMEOUT) {
+                    CancelIoEx(pipe, &ov);
+                    DWORD drained = 0;
+                    GetOverlappedResult(pipe, &ov, &drained, TRUE);
+                    SetErr(err, "WaitForSingleObject failed", GetLastError());
+                    return false;
+                }
+                if (epoch.load() != myEpoch) {
+                    CancelIoEx(pipe, &ov);
+                    DWORD drained = 0;
+                    GetOverlappedResult(pipe, &ov, &drained, TRUE);
+                    SetErr(err, "connection interrupted");
+                    return false;
+                }
+            }
+            if (!GetOverlappedResult(pipe, &ov, &wrote, FALSE)) {
+                const DWORD code = GetLastError();
+                if (IsClosedError(code)) {
+                    SetErr(err, "peer closed", code);
+                } else {
+                    SetErr(err, "WriteFile failed", code);
+                }
+                return false;
+            }
+        }
+        if (wrote == 0) {
+            SetErr(err, "peer closed");
+            return false;
+        }
+        sent += wrote;
+    }
+    return true;
+}
+
+} // namespace
 
 bool Connection::Send(const Message& message, std::string* err) {
     if (!Valid()) {
@@ -235,23 +310,13 @@ bool Connection::Send(const Message& message, std::string* err) {
     PutU32(header + 4, message.type);
 
     std::lock_guard<std::mutex> lk(impl_->writeMu);
-    const uint8_t* chunks[2] = {header, message.data.data()};
-    const size_t sizes[2] = {kHeaderSize, message.data.size()};
-    for (int c = 0; c < 2; ++c) {
-        size_t sent = 0;
-        while (sent < sizes[c]) {
-            DWORD wrote = 0;
-            const DWORD want = static_cast<DWORD>(sizes[c] - sent);
-            if (!WriteFile(impl_->pipe, chunks[c] + sent, want, &wrote, nullptr)) {
-                SetErr(err, "WriteFile failed", GetLastError());
-                return false;
-            }
-            if (wrote == 0) {
-                SetErr(err, "peer closed");
-                return false;
-            }
-            sent += wrote;
-        }
+    if (!WriteChunk(impl_->pipe, impl_->wevent, impl_->cancelEpoch, header, kHeaderSize, err)) {
+        return false;
+    }
+    if (!message.data.empty() &&
+        !WriteChunk(impl_->pipe, impl_->wevent, impl_->cancelEpoch, message.data.data(),
+                    message.data.size(), err)) {
+        return false;
     }
     return true;
 }
@@ -312,14 +377,23 @@ uint32_t Connection::PeerProcessId() const { return impl_ ? impl_->peerPid : 0; 
 
 // ---------------- Server ----------------
 
+constexpr size_t kMaxQueuedPerClient = 64;   // BroadcastAsync 每个客户端最多排这么多条
+
 struct Server::Impl {
     struct ClientEntry {
         uint32_t id = 0;
         uint32_t pid = 0;
         Connection conn;
-        std::thread th;
+        std::thread th;   // 读线程
+        std::thread wx;   // 写线程（BroadcastAsync 的队列由它发）
         std::atomic<bool> done{false};
-        std::atomic<bool> killed{false};   // Disconnect 打的标记：读线程退出并把管道关掉
+        std::atomic<bool> killed{false};   // Disconnect / 写失败打的标记：读线程退出
+
+        // 异步发送队列
+        std::mutex qMu;
+        std::condition_variable qCv;
+        std::deque<std::shared_ptr<const Message>> q;
+        bool qStop = false;
     };
 
     std::wstring path;
@@ -341,12 +415,25 @@ struct Server::Impl {
 
     ~Impl() { Stop(); }
 
-    // 调用方必须持有 mu：回收已结束的读线程
+    // 停掉一个连接的读/写线程并关句柄。调用方必须持有 mu。
+    // 句柄必须在两个线程都 join 之后才关，不能和还在进行的 ReadFile/WriteFile 抢。
+    static void StopEntry(ClientEntry& c) {
+        {
+            std::lock_guard<std::mutex> lk(c.qMu);
+            c.qStop = true;
+        }
+        c.qCv.notify_all();
+        if (c.th.joinable()) c.th.join();
+        if (c.wx.joinable()) c.wx.join();
+        c.conn.Close();
+    }
+
+    // 调用方必须持有 mu：回收已结束的连接（读线程退出 = 这个连接结束了）
     void ReapLocked() {
         for (auto it = clients.begin(); it != clients.end();) {
             auto& c = *it;
             if (c->done.load()) {
-                if (c->th.joinable()) c->th.join();
+                StopEntry(*c);
                 it = clients.erase(it);
             } else {
                 ++it;
@@ -358,7 +445,14 @@ struct Server::Impl {
         stop = true;
         {
             std::lock_guard<std::mutex> lk(mu);
-            for (auto& c : clients) c->conn.Interrupt();
+            for (auto& c : clients) {
+                {
+                    std::lock_guard<std::mutex> qlk(c->qMu);
+                    c->qStop = true;
+                }
+                c->qCv.notify_all();
+                c->conn.Interrupt();
+            }
         }
         clientCv.notify_all();
         inCv.notify_all();
@@ -371,8 +465,14 @@ struct Server::Impl {
             left.swap(clients);
         }
         for (auto& c : left) {
+            {
+                std::lock_guard<std::mutex> qlk(c->qMu);
+                c->qStop = true;
+            }
+            c->qCv.notify_all();
             c->conn.Interrupt();
             if (c->th.joinable()) c->th.join();
+            if (c->wx.joinable()) c->wx.join();
             c->conn.Close();
         }
         {
@@ -383,7 +483,7 @@ struct Server::Impl {
     }
 
     // 一条客户端连接一条读线程：把成帧后的消息丢进收件箱，断了就标记 done。
-    // 句柄只由这条线程（和 Stop 之后的收尾）关闭，避免 CloseHandle 和 ReadFile 打架。
+    // 句柄的关闭交给 StopEntry（在调用方线程上、两个线程都退出之后）。
     static void ReaderLoop(Impl* self, std::shared_ptr<ClientEntry> entry) {
         while (!self->stop.load() && !entry->killed.load()) {
             Message msg;
@@ -398,11 +498,34 @@ struct Server::Impl {
                 break;   // 对端关闭 / 被 Interrupt
             }
         }
-        // 被踢的连接由这条线程来关句柄：CloseHandle 和 ReadFile 不能在两个线程上抢同一个句柄
-        if (entry->killed.load()) entry->conn.Close();
         entry->done = true;
         self->clientCv.notify_all();
         self->inCv.notify_all();
+    }
+
+    // 写线程：只服务 BroadcastAsync 排进来的消息。写失败说明对端断了，叫醒读线程收尾。
+    static void WriterLoop(Impl* self, std::shared_ptr<ClientEntry> entry) {
+        for (;;) {
+            std::shared_ptr<const Message> msg;
+            {
+                std::unique_lock<std::mutex> lk(entry->qMu);
+                entry->qCv.wait(lk, [&] {
+                    return !entry->q.empty() || entry->qStop || self->stop.load() ||
+                           entry->killed.load();
+                });
+                if (entry->q.empty()) break;
+                if (entry->qStop || self->stop.load() || entry->killed.load()) break;
+                msg = entry->q.front();
+                entry->q.pop_front();
+            }
+            std::string err;
+            if (!entry->conn.Send(*msg, &err)) {
+                entry->killed = true;
+                entry->conn.Interrupt();
+                self->clientCv.notify_all();
+                break;
+            }
+        }
     }
 
     HANDLE CreateInstance(bool first) const {
@@ -477,6 +600,7 @@ struct Server::Impl {
                 clients.push_back(entry);
             }
             entry->th = std::thread(ReaderLoop, this, entry);
+            entry->wx = std::thread(WriterLoop, this, entry);
             clientCv.notify_all();
         }
     }
@@ -663,16 +787,50 @@ void Server::Disconnect(uint32_t clientId) {
     std::lock_guard<std::mutex> lk(impl_->mu);
     for (const auto& c : impl_->clients) {
         if (c->id != clientId) continue;
-        // 标记 + 叫醒阻塞读：光 CancelIoEx 有竞态（取消恰好落在两次读之间就丢了），
+        // 标记 + 叫醒阻塞读/写：光 CancelIoEx 有竞态（取消恰好落在两次 I/O 之间就丢了），
         // 读线程会一直轮询下去，连接也永远不关
         c->killed = true;
+        {
+            std::lock_guard<std::mutex> qlk(c->qMu);
+            c->qStop = true;
+        }
+        c->qCv.notify_all();
         c->conn.Interrupt();
         if (c->th.joinable()) c->th.join();
+        if (c->wx.joinable()) c->wx.join();
         c->conn.Close();
         c->done = true;
         break;
     }
     impl_->clientCv.notify_all();
+}
+
+size_t Server::BroadcastAsync(const Message& message) {
+    if (!impl_ || message.data.size() > kMaxMessageSize) return 0;
+    auto shared = std::make_shared<const Message>(message);
+    std::vector<std::shared_ptr<Impl::ClientEntry>> snapshot;
+    {
+        std::lock_guard<std::mutex> lk(impl_->mu);
+        impl_->ReapLocked();
+        snapshot = impl_->clients;
+    }
+    size_t queued = 0;
+    for (const auto& c : snapshot) {
+        if (c->killed.load()) continue;
+        bool pushed = false;
+        {
+            std::lock_guard<std::mutex> lk(c->qMu);
+            if (!c->qStop && c->q.size() < kMaxQueuedPerClient) {
+                c->q.push_back(shared);
+                pushed = true;
+            }
+        }
+        if (pushed) {
+            c->qCv.notify_one();
+            ++queued;
+        }
+    }
+    return queued;
 }
 
 // ---------------- 客户端 ----------------

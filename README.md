@@ -22,12 +22,12 @@ Apache-2.0 许可与构建约定（C++17、MSVC `/utf-8`、UTF-8 BOM 源码、CM
 | `modThread/` | XGTHREAD | `XGTHREAD::xgthread` | 线程池（future / fire-and-forget / WaitIdle）与主线程调度队列（任意线程 Post、拥有者线程 RunPending） |
 | `modNet/` | XGNET | `XGNET::xgnet` | 同步 HTTP 客户端（libcurl easy + 连接复用）：请求头/体、重定向、超时、代理（含系统代理探测）、状态码与响应头、内置 gunzip、URL/query 编解码、cookie jar；安装时自带静态 libcurl |
 | `modSecure/` | XGSECURE | `XGSECURE::xgsecure` | 编解码与密钥材料（CNG）：Base64 / Base64Url、密码学随机、HMAC-SHA256、AES-256-GCM 密封、PBKDF2-HMAC-SHA256 |
-| `modShell/` | XGSHELL | `XGSHELL::xgshell` | Windows 桌面壳集成：单实例互斥 + 激活已有窗口、协议/文件关联（HKCU）、IShellLink 快捷方式、开机自启、托盘、已知文件夹、资源管理器动作、提权重启 |
+| `modShell/` | XGSHELL | `XGSHELL::xgshell` | Windows 桌面壳集成：单实例互斥 + 激活已有窗口、协议/文件关联（HKCU）、IShellLink 快捷方式、开机自启、托盘、已知文件夹、资源管理器动作、提权重启，图标/缩略图提取（PNG + RGBA 直出）、LRU 图标缓存与 `ITaskbarList3` 任务栏进度/覆盖图标 |
 | `modCrash/` | XGCRASH | `XGCRASH::xgcrash` | 崩溃转储：SEH / `std::terminate` / 可选 VEH 三路汇到 `MiniDumpWriteDump`，固定目录 + 保留最近 N 个 + 写完回调 |
-| `modHook/` | XGHOOK | `XGHOOK::xghook` | API Hook：内联 detour（指令搬迁 + 近地址 trampoline + 线程冻结、RIP/rel32 重算）、IAT 槽位替换，跨进程版 `RemoteHook`（注入自带的 `xghook_remote.dll`，在目标里挂同一套内联 Hook，支持计数/改返回值），以及键盘钩子 `KeyboardHook`（`WH_KEYBOARD_LL`）/ `KeyboardHookGlobal`（`WH_KEYBOARD` + `xghook_kbd.dll`，只拦单键、组合键放行），RAII 挂载/停用/卸载 |
+| `modHook/` | XGHOOK | `XGHOOK::xghook` | API Hook：内联 detour（指令搬迁 + 近地址 trampoline + 线程冻结、RIP/rel32 重算）、IAT 槽位替换，跨进程版 `RemoteHook`（注入自带的 `xghook_remote.dll`，在目标里挂同一套内联 Hook，支持计数/改返回值），键盘钩子 `KeyboardHook`（`WH_KEYBOARD_LL`）/ `KeyboardHookGlobal`（`WH_KEYBOARD` + `xghook_kbd.dll`）与鼠标钩子 `MouseHook`（`WH_MOUSE_LL`）/ `MouseHookGlobal`（`WH_MOUSE` + `xghook_mouse.dll`），只拦单键、组合键放行，RAII 挂载/停用/卸载 |
 | `modDecode/` | XGDECODE | `XGDECODE::xgdecode` | 解码工具箱：UTF-8/代码页与 hex/base32/URL/HTML/C 转义、ByteReader/varint/位读、XOR/RC4 反混淆、图片/视频/音频头解析 + WIC 图片解码与 PNG 编码 |
-| `modIpc/` | XGIPC | `XGIPC::xgipc` | 本机 IPC：命名管道（`\\.\pipe\`）+ 8 字节头成帧、16 MiB 上限、连接池 + `Broadcast` 广播（主题/图标变更一发多收）、`Recv` 带超时且超时不吃掉半条消息、对端 pid 直取 |
-| `modSysTheme/` | XGSYSTHEME | `XGSYSTHEME::xgsystheme` | 系统外观与状态（只读）：深浅色模式、强调色/着色色、高对比度、透明效果、DPI 与每屏缩放、显示器枚举（物理/工作区/每屏 DPI）、电池状态，另有隐藏窗口收系统广播的 `ThemeWatcher`（切主题立刻回调） |
+| `modIpc/` | XGIPC | `XGIPC::xgipc` | 本机 IPC：命名管道（`\\.\pipe\`）+ 8 字节头成帧、16 MiB 上限、连接池 + `Broadcast` 同步广播与 `BroadcastAsync` 排队广播（主题/图标变更一发多收、不卡慢消费者）、`Recv` 带超时且超时不吃掉半条消息、对端 pid 直取 |
+| `modSysTheme/` | XGSYSTHEME | `XGSYSTHEME::xgsystheme` | 系统外观与状态（只读）：深浅色模式、强调色/着色色、高对比度、透明效果、DPI 与每屏缩放、显示器枚举（物理/工作区/每屏 DPI）、电池状态，另有隐藏窗口收系统广播的 `ThemeWatcher`（切主题、锁屏/解锁、显示器/电源变化立刻回调） |
 | `modCore/` | XGCORE | `XGCORE::xgcore` | 聚合头 `<xgcore/xgcore.h>`（`__has_include` 收拢已构建模块）+ 版本宏与运行期版本/构建时间/已编译模块清单 |
 
 后续模块在此表登记。
@@ -109,16 +109,17 @@ ctest --test-dir .build -C Release --output-on-failure
 | `xgt_thread` | 线程池 Submit/Post/WaitIdle/关闭、CancelToken 父子关系、MainQueue 执行时机 |
 | `xgt_patch` | 空/小/大文件、插入删除替换混合、补丁远小于原文件、应用后逐字节相等、坏补丁与错旧文件拒绝 |
 | `xgt_watch` | 新增/修改/删除/重命名事件、递归子目录、通配过滤、`Stop` 后线程退出 |
-| `xgt_shell` | `QuoteArg` ↔ `ParseCommandLine` 往返（空格/引号/结尾反斜杠/CJK）、已知文件夹、图标提取（PNG 魔数、按尺寸缩放、按序号取、错误路径） |
+| `xgt_shell` | `QuoteArg` ↔ `ParseCommandLine` 往返（空格/引号/结尾反斜杠/CJK）、已知文件夹、图标提取（PNG 魔数、按尺寸缩放、按序号取、RGBA 直出、错误路径）、缩略图、图标缓存 LRU、任务栏空句柄安全 |
 | `xgt_proc` | stdout/stderr 分路捕获、退出码、环境变量注入、长任务 `Stop()` |
 | `xgt_crash` | 真实 dump 落盘（>4KB）、同秒不覆盖、`PruneDumps` 保留数 |
 | `xgt_hook` | 内联挂载/直调 trampoline/停用启用/卸载/重复挂载、空参数报错、IAT 槽位替换与恢复 |
 | `xgt_hook_remote_agent` | 进程内直调 agent 导出：计数、`Return` 改返回值、并发线程狂调时的挂/摘稳定性、参数校验 |
 | `xgt_hook_remote` | 真起目标进程注入 agent：按名挂/按地址挂、计数增长、摘链后恢复、`Return` 后目标进程行为、错误文案 |
 | `xgt_keyboard` | 键盘钩子：判定状态机（单键拦截、组合键放行、被拦修饰键的补发、自动重复、注入事件同步、高级模式不拦修饰键）、低级/高级钩子的安装卸载、DLL 钩子函数的拦截与放行 |
+| `xgt_mouse` | 鼠标钩子：消息→按钮映射、按下/抬起成对拦截、组合键放行、名单外放行、低级/高级钩子的安装卸载、DLL 钩子函数的拦截与放行 |
 | `xgt_decode` | UTF-8 校验与修复、hex/base32/URL/HTML/C 转义、ByteReader/varint/位读、XOR/RC4、十余种媒体头、WIC PNG 往返 |
-| `xgt_ipc` | 管道成帧收发（小消息/空消息/1 MiB）、`Recv` 超时后连接仍可用、对端关闭、重名拒绝、`Accept` 超时、`Stop` 叫醒阻塞的 `Accept` |
-| `xgt_systheme` | 深浅色/DPI/缩放/显示器/电池取值合法性、工作区落在屏幕内、主屏存在、`ScaleForWindow(nullptr)` 退回系统缩放、监视线程启动与停止 |
+| `xgt_ipc` | 管道连接池（3 客户端、广播、定向、1 MiB 异步广播不卡调用方且保序）、`Recv` 超时后连接仍可用、对端关闭、断开回收、踢人、重名拒绝、`Stop` 断开全部连接 |
+| `xgt_systheme` | 深浅色/DPI/缩放/显示器/电池取值合法性、工作区落在屏幕内、主屏存在、`ScaleForWindow(nullptr)` 退回系统缩放、`ThemeWatcher` 启动/手动刷新/停止 |
 | `xgt_net` | 百分号/query 编解码、`HasHeader`/`Response::Header`、自建回环 HTTP 服务上的真实请求 |
 | `xgt_core` | 聚合头单 TU 编译、版本与模块清单、跨模块 parse→写盘→读回→哈希 |
 

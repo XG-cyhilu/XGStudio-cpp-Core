@@ -26,8 +26,10 @@
 #include <cstdio>
 #include <cwchar>
 #include <iterator>
+#include <list>
 #include <map>
 #include <mutex>
+#include <unordered_map>
 
 namespace xgshell {
 
@@ -888,6 +890,215 @@ int CountIcons(const std::wstring& path) {
     ComInit com;
     const UINT n = ExtractIconExW(path.c_str(), -1, nullptr, nullptr, 0);
     return static_cast<int>(n);
+}
+
+// ---------------- 缩略图 ----------------
+
+bool ExtractFileThumbnailRgba(const std::wstring& path, int width, int height, IconRgba& out,
+                              std::string* err) {
+    out = IconRgba{};
+    if (path.empty()) {
+        if (err) *err = "path is empty";
+        return false;
+    }
+    if (!CheckSize(width, err) || !CheckSize(height, err)) return false;
+
+    ComInit com;
+    ComPtr<IShellItemImageFactory> factory;
+    HRESULT hr = SHCreateItemFromParsingName(path.c_str(), nullptr, IID_PPV_ARGS(factory.put()));
+    if (FAILED(hr) || !factory.get()) {
+        ComFail(err, "SHCreateItemFromParsingName", hr);
+        return false;
+    }
+    SIZE want{width, height};
+    HBITMAP bmp = nullptr;
+    hr = factory->GetImage(want, SIIGBF_THUMBNAILONLY | SIIGBF_BIGGERSIZEOK, &bmp);
+    if (FAILED(hr) || !bmp) {
+        if (err) *err = "no thumbnail";
+        return false;
+    }
+
+    std::vector<uint8_t> bgra;
+    int w = 0;
+    int h = 0;
+    const bool ok = BitmapToBgra(bmp, &w, &h, bgra, err);
+    DeleteObject(bmp);
+    if (!ok) return false;
+
+    Unpremultiply(bgra);
+    BgraToRgbaInPlace(bgra);
+    out.width = w;
+    out.height = h;
+    out.rgba = std::move(bgra);
+    return true;
+}
+
+// ---------------- 图标缓存 ----------------
+
+struct IconCache::Impl {
+    using Entry = std::pair<std::wstring, IconRgba>;
+    std::mutex mu;
+    size_t capacity = 0;
+    uint64_t hits = 0;
+    uint64_t misses = 0;
+    std::list<Entry> lru;   // front = 最近使用
+    std::unordered_map<std::wstring, std::list<Entry>::iterator> index;
+
+    static std::wstring Key(const std::wstring& path, int size) {
+        std::wstring k = path;
+        k.push_back(L'\n');
+        k += std::to_wstring(size);
+        return k;
+    }
+
+    // 调用方必须持有 mu
+    void TrimLocked() {
+        while (lru.size() > capacity) {
+            auto it = std::prev(lru.end());
+            index.erase(it->first);
+            lru.erase(it);
+        }
+    }
+};
+
+IconCache::IconCache(size_t capacity) : impl_(new Impl()) { impl_->capacity = capacity; }
+
+IconCache::~IconCache() = default;
+
+void IconCache::SetCapacity(size_t capacity) {
+    std::lock_guard<std::mutex> lk(impl_->mu);
+    impl_->capacity = capacity;
+    impl_->TrimLocked();
+}
+
+size_t IconCache::Capacity() const {
+    std::lock_guard<std::mutex> lk(impl_->mu);
+    return impl_->capacity;
+}
+
+size_t IconCache::Size() const {
+    std::lock_guard<std::mutex> lk(impl_->mu);
+    return impl_->lru.size();
+}
+
+void IconCache::Clear() {
+    std::lock_guard<std::mutex> lk(impl_->mu);
+    impl_->lru.clear();
+    impl_->index.clear();
+}
+
+uint64_t IconCache::Hits() const {
+    std::lock_guard<std::mutex> lk(impl_->mu);
+    return impl_->hits;
+}
+
+uint64_t IconCache::Misses() const {
+    std::lock_guard<std::mutex> lk(impl_->mu);
+    return impl_->misses;
+}
+
+bool IconCache::Get(const std::wstring& path, int size, IconRgba& out, std::string* err) {
+    if (path.empty()) {
+        if (err) *err = "path is empty";
+        return false;
+    }
+    if (!CheckSize(size, err)) return false;
+
+    const std::wstring key = Impl::Key(path, size);
+    {
+        std::lock_guard<std::mutex> lk(impl_->mu);
+        auto it = impl_->index.find(key);
+        if (it != impl_->index.end()) {
+            impl_->lru.splice(impl_->lru.begin(), impl_->lru, it->second);
+            out = it->second->second;
+            ++impl_->hits;
+            return true;
+        }
+        ++impl_->misses;
+    }
+
+    IconRgba fresh;
+    if (!ExtractFileIconRgba(path, size, fresh, err)) return false;
+
+    {
+        std::lock_guard<std::mutex> lk(impl_->mu);
+        if (impl_->capacity > 0) {
+            // 提取期间可能已被别的线程放进去了，先去掉旧的再放最前面
+            auto it = impl_->index.find(key);
+            if (it != impl_->index.end()) {
+                impl_->lru.erase(it->second);
+                impl_->index.erase(it);
+            }
+            impl_->lru.emplace_front(key, fresh);
+            impl_->index[key] = impl_->lru.begin();
+            impl_->TrimLocked();
+        }
+    }
+    out = std::move(fresh);
+    return true;
+}
+
+// ---------------- 任务栏 ----------------
+
+struct Taskbar::Impl {
+    ComInit com;   // 必须活到接口释放之后（析构顺序：先释放 list，再 CoUninitialize）
+    ITaskbarList3* list = nullptr;
+
+    Impl() {
+        HRESULT hr = CoCreateInstance(CLSID_TaskbarList, nullptr, CLSCTX_INPROC_SERVER,
+                                      IID_PPV_ARGS(&list));
+        if (SUCCEEDED(hr) && list) {
+            if (FAILED(list->HrInit())) {
+                list->Release();
+                list = nullptr;
+            }
+        } else {
+            list = nullptr;
+        }
+    }
+
+    ~Impl() {
+        if (list) list->Release();
+    }
+};
+
+Taskbar::Taskbar() : impl_(new Impl()) {}
+Taskbar::~Taskbar() = default;
+
+bool Taskbar::Valid() const { return impl_ && impl_->list != nullptr; }
+
+bool Taskbar::SetProgress(void* hwnd, uint64_t completed, uint64_t total) {
+    if (!impl_->list || !hwnd) return false;
+    HWND h = static_cast<HWND>(hwnd);
+    if (total == 0) {
+        impl_->list->SetProgressState(h, TBPF_NOPROGRESS);
+        return true;
+    }
+    if (completed > total) completed = total;
+    return SUCCEEDED(impl_->list->SetProgressValue(h, completed, total));
+}
+
+bool Taskbar::SetProgressState(void* hwnd, TaskbarState state) {
+    if (!impl_->list || !hwnd) return false;
+    return SUCCEEDED(impl_->list->SetProgressState(
+        static_cast<HWND>(hwnd), static_cast<TBPFLAG>(static_cast<int>(state))));
+}
+
+bool Taskbar::SetOverlayIcon(void* hwnd, void* hicon, const std::wstring& tooltip) {
+    if (!impl_->list || !hwnd) return false;
+    return SUCCEEDED(impl_->list->SetOverlayIcon(
+        static_cast<HWND>(hwnd), static_cast<HICON>(hicon), tooltip.empty() ? nullptr : tooltip.c_str()));
+}
+
+bool Taskbar::ClearOverlayIcon(void* hwnd) {
+    if (!impl_->list || !hwnd) return false;
+    return SUCCEEDED(impl_->list->SetOverlayIcon(static_cast<HWND>(hwnd), nullptr, nullptr));
+}
+
+bool Taskbar::SetThumbnailTooltip(void* hwnd, const std::wstring& tip) {
+    if (!impl_->list || !hwnd) return false;
+    return SUCCEEDED(impl_->list->SetThumbnailTooltip(static_cast<HWND>(hwnd),
+                                                    tip.empty() ? nullptr : tip.c_str()));
 }
 
 } // namespace xgshell

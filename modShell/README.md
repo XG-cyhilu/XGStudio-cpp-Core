@@ -34,6 +34,9 @@ int wmain() {
 | Shell 动作 | `OpenUrl` / `OpenFile` / `OpenFolder` / `RevealInExplorer` | 后者等价于"打开所在文件夹并选中该文件" |
 | 权限 | `IsElevated()` / `RelaunchElevated(args)` | 后者 `ShellExecuteW(runas)`，用户取消返回 false |
 | 图标 | `ExtractFileIcon(path, size, IconImage&)` / `ExtractIconAt(path, index, size, ...)` / `CountIcons(path)` / `ExtractFileIconRgba` / `WindowIconRgba` / `HiconToRgba` | 前三个输出 PNG 字节（主路径 `IShellItemImageFactory`，取不到退回 `ExtractIconExW`）；后三个直接给 RGBA 像素 |
+| 缩略图 | `ExtractFileThumbnailRgba(path, w, h, IconRgba&)` | `IShellItemImageFactory` + `SIIGBF_THUMBNAILONLY`，给图片/视频/文档预览，格式同 `IconRgba` |
+| 图标缓存 | `IconCache(capacity)` / `Get(path, size, &out)` / `SetCapacity` / `Clear` / `Hits` / `Misses` | 线程安全的 LRU，按 (路径, 尺寸) 缓存，省掉反复建 shell item |
+| 任务栏 | `Taskbar` / `SetProgress` / `SetProgressState` / `SetOverlayIcon` / `ClearOverlayIcon` / `SetThumbnailTooltip` | `ITaskbarList3` 薄封装；无任务栏环境 `Valid()` 为 false，方法返回 false |
 
 ## 设计取舍
 
@@ -86,6 +89,54 @@ xgshell::WindowIconRgba(hwnd, 32, rgba, &err);                       // 某个�
 - 手里已经有 `HICON`（比如自己 `LoadImage` 出来的）就用 `HiconToRgba(hicon, size, rgba, &err)`，
   纯 GDI 绘制位图再转 RGBA，不经过 WIC。
 
+### 缩略图
+
+图标是"这是什么文件"，缩略图是"文件长什么样"：
+
+```cpp
+xgshell::IconRgba thumb;
+std::string err;
+if (xgshell::ExtractFileThumbnailRgba(L"C:\\pics\\shot.png", 128, 128, thumb, &err)) {
+    // thumb.width / thumb.height 是实际尺寸（可能不是正方形），像素格式同 IconRgba
+}
+```
+
+- 走 `IShellItemImageFactory` 的 `SIIGBF_THUMBNAILONLY`，不会把"没有缩略图"的文件悄悄退成图标；
+  拿不到就直接返回 false（错误串 `"no thumbnail"`），要图标就再调 `ExtractFileIconRgba`。
+- `width` / `height` 是期望尺寸（1..1024），shell 会保持比例缩放到接近的尺寸。
+- 缩略图同样来自 shell，命令行的非交互会话里可能取不到，所以测试只强制校验参数和非空路径失败路径。
+
+### 图标缓存
+
+```cpp
+xgshell::IconCache cache(256);   // 最多记 256 条，0 = 不缓存
+xgshell::IconRgba icon;
+if (cache.Get(L"C:\\path\\app.exe", 32, icon, &err)) {
+    // 第一次是未命中（提取一次），之后同路径同尺寸都是命中
+}
+cache.Hits(); cache.Misses();
+```
+
+- 线程安全；超出容量时按最近最少使用淘汰，`Get` 命中会把条目挪到最前。
+- 同一路径不同尺寸算不同条目；`Clear()` 只清内容，`SetCapacity()` 缩容会立刻淘汰超出的部分。
+
+### 任务栏
+
+```cpp
+xgshell::Taskbar tb;
+if (tb.Valid()) {
+    tb.SetProgressState(hwnd, xgshell::TaskbarState::Normal);
+    tb.SetProgress(hwnd, 40, 100);            // 40%
+    tb.SetOverlayIcon(hwnd, smallBadgeHicon, L"有通知");
+    tb.SetThumbnailTooltip(hwnd, L"下载中");
+    tb.SetProgress(hwnd, 0, 0);               // total == 0 清除进度
+}
+```
+
+- 对象内部持有 COM 引用，`CoInitializeEx` 活到接口释放之后；在有消息循环的线程上创建。
+- 没有 explorer / 无交互桌面时 `Valid()` 为 false，所有方法安全返回 false，不会崩。
+- `SetOverlayIcon` 的 `hicon` 不接管所有权；`TaskbarState` 的取值和 `TBPFLAG` 一一对应
+  （`NoProgress=0`、`Indeterminate=1`、`Normal=2`、`Error=4`、`Paused=8`）。
 
 ## 示例
 

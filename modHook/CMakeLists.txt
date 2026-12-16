@@ -33,7 +33,7 @@ if (MINGW)
     add_link_options(-static)
 endif()
 
-add_library(xghook STATIC src/xghook.cpp src/remote/client.cpp src/keyboard.cpp src/keyboard_filter.cpp)
+add_library(xghook STATIC src/xghook.cpp src/remote/client.cpp src/keyboard.cpp src/keyboard_filter.cpp src/mouse.cpp src/mouse_filter.cpp)
 add_library(XGHOOK::xghook ALIAS xghook)
 
 target_compile_features(xghook PUBLIC cxx_std_17)
@@ -76,6 +76,20 @@ else()
     target_compile_options(xghook_kbd PRIVATE -Wall -Wextra -finput-charset=UTF-8 -fexec-charset=UTF-8)
 endif()
 
+# 高级鼠标钩子的 DLL：被系统注入到各 GUI 进程，靠共享内存读拦截名单。
+add_library(xghook_mouse SHARED src/mouse_agent.cpp src/mouse_filter.cpp)
+set_target_properties(xghook_mouse PROPERTIES
+    PREFIX ""
+    OUTPUT_NAME "xghook_mouse"
+    POSITION_INDEPENDENT_CODE ON)
+target_include_directories(xghook_mouse PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_compile_definitions(xghook_mouse PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
+if (MSVC)
+    target_compile_options(xghook_mouse PRIVATE /utf-8 /W3)
+else()
+    target_compile_options(xghook_mouse PRIVATE -Wall -Wextra -finput-charset=UTF-8 -fexec-charset=UTF-8)
+endif()
+
 if (XGHOOK_BUILD_DEMO)
     add_executable(xghook_demo demo/main.cpp)
     target_link_libraries(xghook_demo PRIVATE XGHOOK::xghook)
@@ -91,7 +105,7 @@ if (XGHOOK_BUILD_DEMO)
 endif()
 
 include(GNUInstallDirs)
-install(TARGETS xghook xghook_remote xghook_kbd EXPORT XGHOOKTargets
+install(TARGETS xghook xghook_remote xghook_kbd xghook_mouse EXPORT XGHOOKTargets
         ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
         RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(DIRECTORY include/xghook DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})

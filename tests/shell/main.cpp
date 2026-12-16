@@ -129,5 +129,88 @@ int main() {
         XGT_CHECK(!xgshell::WindowIconRgba(nullptr, 32, rg, &err));
     }
 
+    // 缩略图：参数校验 + 有壁纸就顺便取一张（无交互桌面的 CI 上拿不到不强制）
+    {
+        xgshell::IconRgba th;
+        std::string err;
+        XGT_CHECK(!xgshell::ExtractFileThumbnailRgba(L"", 64, 64, th, &err));
+        XGT_CHECK(!xgshell::ExtractFileThumbnailRgba(L"C:\\x.png", 0, 64, th, &err));
+        XGT_CHECK(!xgshell::ExtractFileThumbnailRgba(L"C:\\x.png", 64, 4096, th, &err));
+        XGT_CHECK(!xgshell::ExtractFileThumbnailRgba(L"Z:\\no_such_dir\\no_such.png", 64, 64, th,
+                                                      &err));
+
+        wchar_t windir[MAX_PATH] = {};
+        GetWindowsDirectoryW(windir, MAX_PATH);
+        const std::wstring img = std::wstring(windir) + L"\\Web\\Wallpaper\\Windows\\img0.jpg";
+        if (GetFileAttributesW(img.c_str()) != INVALID_FILE_ATTRIBUTES) {
+            err.clear();
+            if (xgshell::ExtractFileThumbnailRgba(img, 64, 64, th, &err)) {
+                XGT_CHECK(th.width > 0 && th.height > 0);
+                XGT_CHECK(th.rgba.size() == static_cast<size_t>(th.width) * th.height * 4);
+            }
+        }
+    }
+
+    // 图标缓存：命中、尺寸区分、LRU 淘汰、容量 0 不缓存
+    {
+        wchar_t windir[MAX_PATH] = {};
+        GetWindowsDirectoryW(windir, MAX_PATH);
+        const std::wstring exe = std::wstring(windir) + L"\\System32\\notepad.exe";
+
+        xgshell::IconCache cache(2);
+        XGT_CHECK(cache.Capacity() == 2);
+        XGT_CHECK(cache.Size() == 0);
+
+        xgshell::IconRgba a;
+        xgshell::IconRgba b;
+        std::string err;
+        XGT_CHECK_MSG(cache.Get(exe, 32, a, &err), err.c_str());
+        XGT_CHECK(cache.Misses() == 1 && cache.Hits() == 0);
+        XGT_CHECK(cache.Size() == 1);
+
+        XGT_CHECK_MSG(cache.Get(exe, 32, b, &err), err.c_str());
+        XGT_CHECK(cache.Misses() == 1 && cache.Hits() == 1);
+        XGT_CHECK(a.width == b.width && a.height == b.height && a.rgba == b.rgba);
+
+        // 同一路径不同尺寸算不同条目
+        XGT_CHECK_MSG(cache.Get(exe, 48, b, &err), err.c_str());
+        XGT_CHECK(cache.Size() == 2);
+        XGT_CHECK(cache.Misses() == 2);
+
+        // 超容量：最久没用的 32 被挤掉（48 刚用过，在它前面）
+        XGT_CHECK_MSG(cache.Get(exe, 32, a, &err), err.c_str());   // 命中 32，把它挪到最前
+        XGT_CHECK(cache.Hits() == 2);
+        XGT_CHECK_MSG(cache.Get(exe, 64, b, &err), err.c_str());   // 挤掉 48
+        XGT_CHECK(cache.Size() == 2);
+
+        const uint64_t missesBefore = cache.Misses();
+        XGT_CHECK_MSG(cache.Get(exe, 48, b, &err), err.c_str());   // 48 已不在缓存里
+        XGT_CHECK(cache.Misses() == missesBefore + 1);
+
+        cache.Clear();
+        XGT_CHECK(cache.Size() == 0);
+
+        cache.SetCapacity(0);
+        XGT_CHECK_MSG(cache.Get(exe, 32, a, &err), err.c_str());
+        XGT_CHECK(cache.Size() == 0);
+
+        err.clear();
+        XGT_CHECK(!cache.Get(L"", 32, a, &err));
+        XGT_CHECK(!cache.Get(exe, 0, a, &err));
+    }
+
+    // 任务栏：不要求一定有（无交互桌面时 HrInit 可能失败），空句柄必须安全返回 false
+    {
+        xgshell::Taskbar tb;
+        XGT_CHECK(tb.Valid() == true || tb.Valid() == false);
+        XGT_CHECK(!tb.SetProgress(nullptr, 1, 2));
+        XGT_CHECK(!tb.SetProgressState(nullptr, xgshell::TaskbarState::Normal));
+        XGT_CHECK(!tb.SetOverlayIcon(nullptr, nullptr, L"x"));
+        XGT_CHECK(!tb.ClearOverlayIcon(nullptr));
+        XGT_CHECK(!tb.SetThumbnailTooltip(nullptr, L"x"));
+        XGT_CHECK(static_cast<int>(xgshell::TaskbarState::NoProgress) == 0);
+        XGT_CHECK(static_cast<int>(xgshell::TaskbarState::Error) == 4);
+    }
+
     XGT_FINISH("shell");
 }

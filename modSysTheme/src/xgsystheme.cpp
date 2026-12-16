@@ -17,6 +17,7 @@
 #include "xgsystheme/xgsystheme.h"
 
 #include <windows.h>
+#include <wtsapi32.h>
 
 #include <atomic>
 #include <chrono>
@@ -310,6 +311,13 @@ struct ThemeWatcher::Impl {
             SetTimer(hwnd, kDebounceTimer, kDebounceMs, nullptr);
             return 0;
         }
+        case WM_WTSSESSION_CHANGE: {
+            // 锁屏/解锁：锁屏期间用户可能换了主题，解锁回来重读一次
+            if (wp == WTS_SESSION_LOCK || wp == WTS_SESSION_UNLOCK) {
+                SetTimer(hwnd, kDebounceTimer, kDebounceMs, nullptr);
+            }
+            return 0;
+        }
         case WM_TIMER: {
             if (wp == kDebounceTimer) {
                 KillTimer(hwnd, kDebounceTimer);
@@ -318,6 +326,7 @@ struct ThemeWatcher::Impl {
             return 0;
         }
         case kStopMessage: {
+            WTSUnRegisterSessionNotification(hwnd);
             DestroyWindow(hwnd);
             return 0;
         }
@@ -360,6 +369,9 @@ struct ThemeWatcher::Impl {
             running = false;
             return;
         }
+
+        // 锁屏/解锁走 WTS 通知（WM_WTSSESSION_CHANGE）。注册失败不影响主题监听本身
+        WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION);
 
         MSG msg;
         while (GetMessageW(&msg, nullptr, 0, 0) > 0) {

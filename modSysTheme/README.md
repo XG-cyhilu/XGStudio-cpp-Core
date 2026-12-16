@@ -35,8 +35,12 @@ watcher.RequestRefresh();   // 需要立刻重读一次时手动催（比如刚�
 | `WM_THEMECHANGED` / `WM_SYSCOLORCHANGE` | 经典主题、系统颜色 |
 | `WM_DISPLAYCHANGE` | 分辨率、显示器插拔 |
 | `WM_POWERBROADCAST`（只认 `PBT_APMPOWERSTATUSCHANGE`） | 插拔电源、电量档位变化 |
+| `WM_WTSSESSION_CHANGE`（只认 `WTS_SESSION_LOCK` / `WTS_SESSION_UNLOCK`） | 锁屏 / 解锁（锁屏期间可能换过主题，解锁回来重读） |
 
 一次切换会连着来好几条消息，内部统一走 150 ms 防抖定时器，一次变化只回调一次。
+
+锁屏/解锁靠 `WTSRegisterSessionNotification(NOTIFY_FOR_THIS_SESSION)` 注册，注册失败不影响主题
+监听本身；`Stop()` 时会 `WTSUnRegisterSessionNotification`。
 
 `RequestRefresh()` 是手动催一次；它走的是自己的窗口消息，**不是** `WM_SETTINGCHANGE`——
 后者是"只能同步发送"的系统消息，`PostMessageW` 会返回 `ERROR_MESSAGE_SYNC_ONLY`。

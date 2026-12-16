@@ -227,6 +227,23 @@ int main() {
         XGT_CHECK_MSG(c4.Recv(in, 3000, &err), err.c_str());
         XGT_CHECK(in.type == 12);
 
+        // 异步广播：客户端还没开始读，1 MiB 也不能卡住调用方；多条按排队顺序到达
+        {
+            std::vector<uint8_t> big(1024 * 1024, 0x5A);
+            const ULONGLONG t0 = GetTickCount64();
+            XGT_CHECK(server.BroadcastAsync(xgipc::Message(13, Bytes("first"))) == 1);
+            XGT_CHECK(server.BroadcastAsync(xgipc::Message(14, big)) == 1);
+            XGT_CHECK(GetTickCount64() - t0 < 500);
+
+            xgipc::Message m;
+            XGT_CHECK_MSG(c4.Recv(m, 8000, &err), err.c_str());
+            XGT_CHECK(m.type == 13);
+            XGT_CHECK(Text(m.data) == "first");
+            XGT_CHECK_MSG(c4.Recv(m, 8000, &err), err.c_str());
+            XGT_CHECK(m.type == 14);
+            XGT_CHECK(m.data == big);
+        }
+
         server.Stop();
         XGT_CHECK(!server.Running());
         std::string e;
@@ -256,6 +273,7 @@ int main() {
         XGT_CHECK(!s.Running());
         XGT_CHECK(s.ClientCount() == 0);
         XGT_CHECK(s.Broadcast(xgipc::Message(1, std::vector<uint8_t>{}), &err) == 0);
+        XGT_CHECK(s.BroadcastAsync(xgipc::Message(1, std::vector<uint8_t>{})) == 0);
 
         xgipc::Connection c;
         XGT_CHECK(!xgipc::Connect(L"", c, 100, &err));

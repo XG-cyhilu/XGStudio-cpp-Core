@@ -102,6 +102,24 @@ if (TARGET XGHOOK::xghook AND TARGET xghook_kbd)
     set_tests_properties(xgt_keyboard PROPERTIES TIMEOUT 120)
 endif()
 
+# 鼠标钩子：低级（LL）+ 高级（WH_MOUSE + DLL）
+if (TARGET XGHOOK::xghook AND TARGET xghook_mouse)
+    add_executable(xgt_mouse hook/mouse.cpp)
+    target_link_libraries(xgt_mouse PRIVATE XGHOOK::xghook)
+    target_include_directories(xgt_mouse PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_compile_definitions(xgt_mouse PRIVATE
+        UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS
+        XGT_MOUSE_DLL="$<TARGET_FILE:xghook_mouse>")
+    if (MSVC)
+        target_compile_options(xgt_mouse PRIVATE /utf-8 /W3)
+    else()
+        target_compile_options(xgt_mouse PRIVATE -Wall -Wextra -finput-charset=UTF-8 -fexec-charset=UTF-8)
+    endif()
+    add_dependencies(xgt_mouse xghook_mouse)
+    add_test(NAME xgt_mouse COMMAND xgt_mouse)
+    set_tests_properties(xgt_mouse PROPERTIES TIMEOUT 120)
+endif()
+
 # 跨进程 Hook：agent DLL + 一个被挂钩的目标进程，只有两个目标都在才注册。
 if (TARGET XGHOOK::xghook AND TARGET xghook_remote)
     add_executable(xgt_hook_target hook/remote_target.cpp)
