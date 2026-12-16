@@ -3,7 +3,18 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本。
 每个模块目录下另有自己的 README，写的是**怎么用**；这里只记**什么时候加了什么**。
 
-## [未发布] — 2026-12-03
+## [未发布] — 2026-12-16
+
+### 变更（BREAKING）
+
+- **XGSYSTHEME（`modSysTheme/`）并入 XGSYSTEM（`modSystem/`）**：命名空间改为 `xgsystem`，
+  目标改为 `XGSYSTEM::xgsystem`，开关改为 `CPPLOCLIB_BUILD_SYSTEM`，测试改名为 `xgt_system`；
+  原主题/显示/电池快照与 `ThemeWatcher` 全部保留。旧 `modSysTheme/`、`XGSYSTHEME::xgsystheme`、
+  `CPPLOCLIB_BUILD_SYSTHEME` 不再存在。
+- **XGDECODE（`modDecode/`）并入 XGMEDIA（`modMedia/`）**：命名空间改为 `xgmedia`，
+  目标改为 `XGMEDIA::xgmedia`，开关改为 `CPPLOCLIB_BUILD_MEDIA`，测试改名为 `xgt_media`；
+  原文本/二进制/反混淆/媒体头解析与 WIC 图片编解码 API 全部保留。旧 `modDecode/`、
+  `XGDECODE::xgdecode`、`CPPLOCLIB_BUILD_DECODE` 不再存在。
 
 ### 移除（BREAKING）
 
@@ -58,9 +69,25 @@
   二进制层提供带边界检查的 `ByteReader`/`ByteWriter`、LEB128、MSB 位读与 `HexDump`；反混淆层有
   XOR（定长密钥/自动猜单字节）与 RC4；媒体层按文件头读出图片/视频/音频的宽高、时长、声道、采样率与编码，
   并可用 WIC 把图片解码成 RGBA（可缩放）、把 RGBA 编成 PNG。
+- **XGWINDOW**（`modWindow/`）：窗口辅助。置顶/无边框切换、DWM 圆角与深色标题栏属性、
+  捕获排除（`SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)`）、分层透明度、矩形读写、
+  跨显示器移动与在当前显示器内居中；无效句柄统一返回 false。
+- **XGHOTKEY**（`modHotkey/`）：全局热键。`ParseHotkey` / `FormatHotkey` 支持 Ctrl/Alt/Shift/Win/NoRepeat
+  与字母数字/F1-F24/命名键（`+` 或 `-` 分隔）；`IsHotkeyAvailable` 做占用探测；`HotkeyManager`
+  在隐藏窗口消息线程上注册/注销热键，冲突保留 `ERROR_HOTKEY_ALREADY_REGISTERED`（1409），
+  回调按注册表分发，`UnregisterAll` 一次清空。
 
 ### 新增能力
 
+- **XGSYSTEM 剪贴板与电源**（`modSystem/`）：剪贴板文本/图片（CF_DIBV5 写入，兼容 DIB 24/32bpp）/
+  文件（CF_HDROP）读写与清空，`ClipboardWatcher` 用隐藏窗口 + `AddClipboardFormatListener`
+  做 100 ms 防抖回调；`ListPowerPlans` / `GetActivePowerPlan` / `SetActivePowerPlan` 管理电源计划，
+  `ExecutePowerAction` 支持 Sleep/Hibernate/Lock/LogOff/Restart/Shutdown，
+  `SetKeepAwake` / `AllowSleep` 基于 `SetThreadExecutionState` 防休眠。
+- **XGMEDIA 音频与 SMTC**（`modMedia/`）：WASAPI 枚举渲染设备、查询默认设备、读写音量与静音；
+  直接按 WinRT 原生 ABI 调 `GlobalSystemMediaTransportControlsSessionManager`（MinGW 可编译，
+  不依赖 C++/WinRT），读取当前媒体会话的来源应用/曲名/歌手/专辑/播放状态/进度/可控制项，
+  并支持 TogglePlayPause/Play/Pause/Next/Previous 控制命令。
 - **XGHOOK 鼠标钩子**（`modHook/`）：`MouseHook`（`WH_MOUSE_LL`）与 `MouseHookGlobal`（`WH_MOUSE` +
   `xghook_mouse.dll`），名单支持 `Left` / `Right` / `Middle` / `X1` / `X2`。和键盘同一套规则：只拦
   单独按下的鼠标键，Ctrl/Shift/Alt/Win 任一按着时算组合键放行；按下被吞则对应抬起也吞。

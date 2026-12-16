@@ -1,4 +1,4 @@
-// Copyright 2026 XGstudio
+﻿// Copyright 2026 XGstudio
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -94,9 +94,9 @@
 #define XGCORE_HAS_XGHOOK 1
 #endif
 
-#if __has_include(<xgdecode/xgdecode.h>)
-#include <xgdecode/xgdecode.h>
-#define XGCORE_HAS_XGDECODE 1
+#if __has_include(<xgmedia/xgmedia.h>)
+#include <xgmedia/xgmedia.h>
+#define XGCORE_HAS_XGMEDIA 1
 #endif
 
 #if __has_include(<xgipc/xgipc.h>)
@@ -104,9 +104,19 @@
 #define XGCORE_HAS_XGIPC 1
 #endif
 
-#if __has_include(<xgsystheme/xgsystheme.h>)
-#include <xgsystheme/xgsystheme.h>
-#define XGCORE_HAS_XGSYSTHEME 1
+#if __has_include(<xgsystem/xgsystem.h>)
+#include <xgsystem/xgsystem.h>
+#define XGCORE_HAS_XGSYSTEM 1
+#endif
+
+#if __has_include(<xgwindow/xgwindow.h>)
+#include <xgwindow/xgwindow.h>
+#define XGCORE_HAS_XGWINDOW 1
+#endif
+
+#if __has_include(<xghotkey/xghotkey.h>)
+#include <xghotkey/xghotkey.h>
+#define XGCORE_HAS_XGHOTKEY 1
 #endif
 
 #include <string>

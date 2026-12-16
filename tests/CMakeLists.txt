@@ -149,8 +149,8 @@ if (TARGET XGHOOK::xghook AND TARGET xghook_remote)
     set_tests_properties(xgt_hook_remote_agent PROPERTIES TIMEOUT 120)
 endif()
 
-if (TARGET XGDECODE::xgdecode)
-    xgt_add_test(decode XGDECODE::xgdecode)
+if (TARGET XGMEDIA::xgmedia)
+    xgt_add_test(media XGMEDIA::xgmedia)
 endif()
 
 if (TARGET XGNET::xgnet)
@@ -163,8 +163,16 @@ if (TARGET XGIPC::xgipc)
     xgt_add_test(ipc XGIPC::xgipc)
 endif()
 
-if (TARGET XGSYSTHEME::xgsystheme)
-    xgt_add_test(systheme XGSYSTHEME::xgsystheme)
+if (TARGET XGSYSTEM::xgsystem)
+    xgt_add_test(system XGSYSTEM::xgsystem)
+endif()
+
+if (TARGET XGWINDOW::xgwindow)
+    xgt_add_test(window XGWINDOW::xgwindow)
+endif()
+
+if (TARGET XGHOTKEY::xghotkey)
+    xgt_add_test(hotkey XGHOTKEY::xghotkey)
 endif()
 
 if (TARGET XGCORE::xgcore)

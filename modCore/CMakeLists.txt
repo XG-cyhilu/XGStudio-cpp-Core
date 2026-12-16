@@ -56,8 +56,9 @@ foreach (_m IN ITEMS XGLOG::xglog XGPROC::xgproc XGCRYPTO::xgcrypto
                         XGFS::xgfs XGPATCH::xgpatch XGWATCH::xgwatch
                         XGCFG::xgcfg XGTHREAD::xgthread
                         XGNET::xgnet XGSECURE::xgsecure XGSHELL::xgshell XGCRASH::xgcrash
-                        XGHOOK::xghook XGDECODE::xgdecode
-                        XGIPC::xgipc XGSYSTHEME::xgsystheme)
+                        XGHOOK::xghook XGMEDIA::xgmedia
+                        XGIPC::xgipc XGSYSTEM::xgsystem
+                        XGWINDOW::xgwindow XGHOTKEY::xghotkey)
     if (TARGET ${_m})
         target_link_libraries(xgcore PUBLIC ${_m})
         string(TOLOWER ${_m} _lower)
