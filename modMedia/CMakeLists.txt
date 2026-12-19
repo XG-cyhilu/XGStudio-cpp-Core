@@ -46,7 +46,7 @@ if (MSVC)
 else()
     target_compile_options(xgmedia PRIVATE -Wall -Wextra -finput-charset=UTF-8 -fexec-charset=UTF-8)
 endif()
-target_link_libraries(xgmedia PRIVATE windowscodecs ole32 runtimeobject)
+target_link_libraries(xgmedia PRIVATE windowscodecs ole32 runtimeobject shcore)
 set_target_properties(xgmedia PROPERTIES DEBUG_POSTFIX d)
 
 if (XGMEDIA_BUILD_DEMO)

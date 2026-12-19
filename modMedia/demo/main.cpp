@@ -87,5 +87,19 @@ int wmain() {
     }
     std::printf("back: %dx%d rgba[0]=%u,%u,%u,%u\n", back.width, back.height, back.rgba[0],
                 back.rgba[1], back.rgba[2], back.rgba[3]);
+
+    MediaSessionInfo now;
+    if (GetCurrentMedia(now) && now.valid) {
+        std::printf("media: %ls - %ls\n", now.title.c_str(), now.artist.c_str());
+        Image cover;
+        std::string coverErr;
+        if (GetCurrentMediaThumbnail(cover, 128, &coverErr)) {
+            std::printf("cover: %dx%d\n", cover.width, cover.height);
+        } else {
+            std::printf("cover unavailable: %s\n", coverErr.c_str());
+        }
+    } else {
+        std::printf("media: no active session\n");
+    }
     return 0;
 }

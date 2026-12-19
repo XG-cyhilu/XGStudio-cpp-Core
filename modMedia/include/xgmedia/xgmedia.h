@@ -262,6 +262,11 @@ struct MediaSessionInfo {
 // 没有会话时返回 true 且 valid=false；系统不支持 SMTC 时返回 false，err 带原因。
 bool GetCurrentMedia(MediaSessionInfo& out, std::string* err = nullptr);
 
+// 当前媒体会话的封面缩略图（RGBA 顶朝下，可缩放）与 PNG 编码；无会话或无封面返回 false。
+bool GetCurrentMediaThumbnail(Image& out, int maxDim = 256, std::string* err = nullptr);
+bool GetCurrentMediaCoverPng(std::vector<uint8_t>& out, int maxDim = 512,
+                             std::string* err = nullptr);
+
 enum class MediaCommand {
     TogglePlayPause,
     Play,

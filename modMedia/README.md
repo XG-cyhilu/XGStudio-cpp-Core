@@ -8,7 +8,7 @@
 | 二进制 | 带边界检查的 `ByteReader` / `ByteWriter`、LEB128、MSB 位读、`HexDump` |
 | 反混淆 | XOR（定长密钥 / 自动猜单字节）、RC4、可打印度打分 |
 | 文件头与图片 | 按文件头识别图片/视频/音频并读宽高、时长、声道、采样率、编码；图片经 WIC 解码成 RGBA、可缩放，也能把 RGBA 编成 PNG |
-| 音频与系统媒体 | WASAPI 枚举渲染设备、读写音量/静音；SMTC 读当前媒体会话（标题/歌手/专辑/状态/进度）并控制播放 |
+| 音频与系统媒体 | WASAPI 枚举渲染设备、读写音量/静音；SMTC 读当前媒体会话（标题/歌手/专辑/状态/进度）、取当前媒体封面缩略图并控制播放 |
 
 ```cpp
 #include <xgmedia/xgmedia.h>
@@ -80,13 +80,20 @@ if (xgmedia::GetCurrentMedia(now) && now.valid) {
 }
 xgmedia::MediaControl(xgmedia::MediaCommand::TogglePlayPause);
 xgmedia::MediaControl(xgmedia::MediaCommand::Next);
+
+xgmedia::Image cover;
+if (xgmedia::GetCurrentMediaThumbnail(cover, 256, &err)) {
+    // cover.width / cover.height / cover.rgba（RGBA8，可直接喂 D3D11 纹理）
+}
+std::vector<uint8_t> coverPng;
+xgmedia::GetCurrentMediaCoverPng(coverPng, 512, &err);   // 需要 PNG 字节时用这个
 ```
 
 - 走 WinRT 原生 ABI（`RoGetActivationFactory` + 手写 vtable），不依赖 C++/WinRT 头，MinGW-w64 也能编；
 - WinRT 调用放在临时 MTA 线程里执行，调用方线程是 STA 也没关系；
 - 没有会话时 `GetCurrentMedia` 返回 `true` 且 `valid = false`；系统不支持 SMTC 时返回 `false` + `err`；
 - 播放状态枚举与系统一致：`Closed=0 / Changing=1 / Stopped=2 / Playing=3 / Paused=4`；
-- 暂不读取封面缩略图（`TryGetMediaPropertiesAsync` 的 Thumbnail 流需要额外的 WinRT 缓冲区/流接口）。
+- 封面缩略图走 `IMediaProperties::get_Thumbnail` → `IRandomAccessStreamReference::OpenReadAsync` → `CreateStreamOverRandomAccessStream` 读字节，再交给 WIC 解码成 RGBA（`GetCurrentMediaThumbnail`）或 `EncodePng`（`GetCurrentMediaCoverPng`）；当前媒体没有封面时返回 `false`，`err` 说明原因。
 
 ## 边界
 
@@ -107,5 +114,6 @@ ctest --test-dir build -C Release -R xgt_media --output-on-failure
 
 `xgt_media` 覆盖：UTF-8 往返/非法序列/修复、hex/base32/URL/HTML/C 转义、ByteReader/Writer/varint/位读、
 XOR 自动猜密钥与 RC4 标准向量、十余种媒体头的宽高与时长、WIC 的 PNG 编码→探测→解码→缩放→文件解码、
-音频设备枚举（无声卡容错）、默认设备音量往返、SMTC 当前媒体会话读取与无会话容错。
+音频设备枚举（无声卡容错）、默认设备音量往返、SMTC 当前媒体会话读取与无会话容错、当前媒体封面缩略图
+读取与无封面容错。依赖系统库包含 `windowscodecs ole32 runtimeobject shcore`。
 全部在本机内存/临时目录完成，不出网。

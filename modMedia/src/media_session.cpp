@@ -22,10 +22,16 @@
 #include <windows.h>
 #include <roapi.h>
 #include <winstring.h>
+#include <shcore.h>
+
+// MinGW 的 shcore.h 把该声明放在 NTDDI_VERSION >= WIN8 条件里，而默认未定义。
+extern "C" HRESULT WINAPI CreateStreamOverRandomAccessStream(IUnknown* randomAccessStream, REFIID riid,
+                                                             void** ppv);
 
 #include <objbase.h>
 #include <string>
 #include <thread>
+#include <vector>
 
 namespace xgmedia {
 
@@ -83,12 +89,17 @@ struct IPlaybackInfoAbi : IInspectableAbi {
     virtual HRESULT STDMETHODCALLTYPE get_PlaybackStatus(INT32* status) = 0; // idx 7
 };
 
+struct IRandomAccessStreamReferenceAbi : IInspectableAbi {
+    virtual HRESULT STDMETHODCALLTYPE OpenReadAsync(IAsyncOperationAbi** op) = 0; // idx 6
+};
+
 struct IMediaPropsAbi : IInspectableAbi {
     virtual HRESULT STDMETHODCALLTYPE get_Title(HSTRING* v) = 0;           // idx 6
     virtual HRESULT STDMETHODCALLTYPE get_Subtitle(HSTRING* v) = 0;        // idx 7
     virtual HRESULT STDMETHODCALLTYPE get_AlbumArtist(HSTRING* v) = 0;     // idx 8
     virtual HRESULT STDMETHODCALLTYPE get_Artist(HSTRING* v) = 0;          // idx 9
     virtual HRESULT STDMETHODCALLTYPE get_AlbumTitle(HSTRING* v) = 0;      // idx 10
+    virtual HRESULT STDMETHODCALLTYPE get_Thumbnail(IRandomAccessStreamReferenceAbi** v) = 0; // idx 11
 };
 
 struct ISessionAbi : IInspectableAbi {
@@ -349,6 +360,81 @@ bool MediaControlImpl(MediaCommand cmd, std::string* err) {
     return ok;
 }
 
+bool ReadThumbnailBytes(IRandomAccessStreamReferenceAbi* ref, std::vector<uint8_t>& bytes,
+                        std::string* err) {
+    if (!ref) return false;
+    IAsyncOperationAbi* op = nullptr;
+    if (FAILED(ref->OpenReadAsync(&op)) || !op) {
+        if (err) *err = "open thumbnail stream failed";
+        return false;
+    }
+    bool ok = false;
+    IUnknown* stream = nullptr;
+    if (WaitAsync(op) && SUCCEEDED(op->GetResults(&stream)) && stream) {
+        static const IID kIidIStream = {
+            0x0000000C, 0x0000, 0x0000, {0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46}};
+        IStream* istream = nullptr;
+        if (SUCCEEDED(CreateStreamOverRandomAccessStream(
+                reinterpret_cast<IUnknown*>(stream), kIidIStream,
+                reinterpret_cast<void**>(&istream))) &&
+            istream) {
+            uint8_t buf[64 * 1024];
+            for (;;) {
+                ULONG got = 0;
+                const HRESULT hr = istream->Read(buf, sizeof buf, &got);
+                if (FAILED(hr) || got == 0) break;
+                bytes.insert(bytes.end(), buf, buf + got);
+                if (got < sizeof buf) break;
+            }
+            istream->Release();
+            ok = !bytes.empty();
+        }
+        stream->Release();
+    }
+    Release(op);
+    if (!ok && err) *err = "read thumbnail stream failed";
+    return ok;
+}
+
+bool GetCurrentMediaThumbnailImpl(Image& out, int maxDim, std::string* err) {
+    out = Image{};
+    if (err) err->clear();
+    WinrtApartment apt;
+    IManagerAbi* manager = nullptr;
+    if (!OpenManager(&manager, err)) return false;
+
+    ISessionAbi* session = nullptr;
+    const HRESULT hr = manager->GetCurrentSession(&session);
+    manager->Release();
+    if (FAILED(hr) || !session) {
+        if (err) *err = "no active media session";
+        return false;
+    }
+
+    IAsyncOperationAbi* op = nullptr;
+    bool ok = false;
+    if (SUCCEEDED(session->TryGetMediaPropertiesAsync(&op)) && op) {
+        IMediaPropsAbi* props = nullptr;
+        if (WaitAsync(op) && SUCCEEDED(op->GetResults(&props)) && props) {
+            IRandomAccessStreamReferenceAbi* thumb = nullptr;
+            if (SUCCEEDED(props->get_Thumbnail(&thumb)) && thumb) {
+                std::vector<uint8_t> bytes;
+                if (ReadThumbnailBytes(thumb, bytes, err)) {
+                    ok = DecodeImage(bytes.data(), bytes.size(), out, maxDim, err);
+                }
+                thumb->Release();
+            } else if (err) {
+                *err = "media has no thumbnail";
+            }
+            props->Release();
+        }
+        Release(op);
+    }
+    session->Release();
+    if (!ok && err && err->empty()) *err = "no media thumbnail";
+    return ok;
+}
+
 } // namespace
 
 bool GetCurrentMedia(MediaSessionInfo& out, std::string* err) {
@@ -361,6 +447,26 @@ bool GetCurrentMedia(MediaSessionInfo& out, std::string* err) {
     if (!ok && err) *err = localErr;
     if (err && ok) err->clear();
     return ok;
+}
+
+bool GetCurrentMediaThumbnail(Image& out, int maxDim, std::string* err) {
+    Image result;
+    std::string localErr;
+    bool ok = false;
+    std::thread worker(
+        [&] { ok = GetCurrentMediaThumbnailImpl(result, maxDim, &localErr); });
+    worker.join();
+    out = std::move(result);
+    if (!ok && err) *err = localErr;
+    if (err && ok) err->clear();
+    return ok;
+}
+
+bool GetCurrentMediaCoverPng(std::vector<uint8_t>& out, int maxDim, std::string* err) {
+    if (err) err->clear();
+    Image image;
+    if (!GetCurrentMediaThumbnail(image, maxDim, err)) return false;
+    return EncodePng(image, out, err);
 }
 
 bool MediaControl(MediaCommand cmd, std::string* err) {

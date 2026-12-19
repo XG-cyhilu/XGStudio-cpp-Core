@@ -645,6 +645,23 @@ int main() {
         } else {
             XGT_CHECK(!err.empty());
         }
+
+        // 封面缩略图：没有会话/封面时允许失败，但错误信息不能为空
+        xgmedia::Image cover;
+        if (xgmedia::GetCurrentMediaThumbnail(cover, 64, &err)) {
+            XGT_CHECK(cover.width > 0 && cover.height > 0);
+            XGT_CHECK(cover.width <= 64 && cover.height <= 64);
+            XGT_CHECK(cover.rgba.size() ==
+                      static_cast<size_t>(cover.width) * static_cast<size_t>(cover.height) * 4u);
+            std::string coverErr;
+            std::vector<uint8_t> coverPng;
+            if (xgmedia::GetCurrentMediaCoverPng(coverPng, 64, &coverErr)) {
+                XGT_CHECK(coverPng.size() > 8 && coverPng[1] == 'P' && coverPng[2] == 'N' &&
+                          coverPng[3] == 'G');
+            }
+        } else {
+            XGT_CHECK(!err.empty());
+        }
     }
 
     XGT_FINISH("media");
