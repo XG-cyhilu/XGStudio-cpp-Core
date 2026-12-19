@@ -38,7 +38,26 @@ int wmain() {
     }
     const int id = mgr.Register(hk, [](int, const xghotkey::Hotkey&) {}, &err);
     std::printf("register id=%d%s%s\n", id, id ? "" : " err=", id ? "" : err.c_str());
+    if (id) {
+        const auto occ = xghotkey::QueryHotkeyOccupant(hk, &mgr);
+        std::printf("occupant busy=%d self=%d pid=%lu id=%d\n", occ.busy ? 1 : 0,
+                    occ.ownedByCurrentProcess ? 1 : 0, static_cast<unsigned long>(occ.processId),
+                    occ.hotkeyId);
+    }
     if (id) mgr.Unregister(id);
+
+    std::vector<xghotkey::Hotkey> seq;
+    if (xghotkey::ParseHotkeySequence(L"Ctrl+Alt+Shift+F23, Ctrl+Alt+Shift+F24", seq, &err)) {
+        const std::wstring seqText = xghotkey::FormatHotkeySequence(seq);
+        std::printf("sequence=%ls steps=%zu\n", seqText.c_str(), seq.size());
+        const int seqId = mgr.RegisterSequence(seqText, [](int, const xghotkey::Hotkey&) {},
+                                               1500, &err);
+        std::printf("sequence id=%d%s%s\n", seqId, seqId ? "" : " err=", seqId ? "" : err.c_str());
+        if (seqId) mgr.Unregister(seqId);
+    }
+    const int holdId = mgr.RegisterHold(hk, 500, [](int, const xghotkey::Hotkey&) {}, &err);
+    std::printf("hold id=%d%s%s\n", holdId, holdId ? "" : " err=", holdId ? "" : err.c_str());
+    if (holdId) mgr.Unregister(holdId);
     mgr.Stop();
     return 0;
 }

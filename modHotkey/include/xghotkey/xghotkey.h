@@ -51,6 +51,26 @@ std::wstring FormatHotkey(const Hotkey& hk);
 // 可用返回 true；被占用返回 false，err 带 "already registered (1409)"。
 bool IsHotkeyAvailable(const Hotkey& hk, std::string* err = nullptr);
 
+// 热键序列文本：步骤之间用 "," 或 "->" 分隔，例如 "Ctrl+K, Ctrl+C"。
+bool ParseHotkeySequence(const std::wstring& text, std::vector<Hotkey>& out,
+                         std::string* err = nullptr);
+std::wstring FormatHotkeySequence(const std::vector<Hotkey>& sequence);
+
+class HotkeyManager;
+
+struct HotkeyOccupant {
+    bool available = false;          // 当前可注册
+    bool busy = false;               // 已被占用（通常 error=1409）
+    bool ownedByCurrentProcess = false;
+    uint32_t processId = 0;          // 仅当能确认是本进程注册时给出；外部占用保持 0
+    int hotkeyId = 0;                // 本进程 HotkeyManager 的注册 id
+    uint32_t error = 0;              // 失败时的系统错误码
+};
+
+// 查询占用情况。Windows 不提供公开 API 反查外部占用者进程，外部占用时只能返回 busy=true；
+// 传入自己启动的 HotkeyManager 可以识别本进程注册的 id。
+HotkeyOccupant QueryHotkeyOccupant(const Hotkey& hk, const HotkeyManager* manager = nullptr);
+
 class HotkeyManager {
 public:
     // 回调签名：(注册返回的 id, 热键)；在热键线程上执行。
@@ -73,12 +93,23 @@ public:
     // 必须在 Start() 之后调用。
     int Register(const Hotkey& hk, Callback cb, std::string* err = nullptr);
 
+    // 长按触发：按住达到 holdMs 后回调一次（松开前不再触发）。
+    int RegisterHold(const Hotkey& hk, uint32_t holdMs, Callback cb,
+                     std::string* err = nullptr);
+
+    // 热键序列：按顺序按下（每步之间允许 timeoutMs 间隔，默认 2000ms）后回调一次；
+    // 序列通过低级键盘钩子监听，不会吞掉按键。文本例："Ctrl+K, Ctrl+C"。
+    int RegisterSequence(const std::wstring& text, Callback cb, uint32_t timeoutMs = 2000,
+                         std::string* err = nullptr);
+
     // 注销指定 id / 全部注销。
     bool Unregister(int id);
     void UnregisterAll();
 
     bool IsRegistered(int id) const;
     std::vector<int> RegisteredIds() const;
+    // 查找本管理器里同组合（忽略 NoRepeat 位）的注册 id，没有返回 0。
+    int FindRegistered(const Hotkey& hk) const;
 
 private:
     struct Impl;

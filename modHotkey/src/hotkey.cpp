@@ -129,20 +129,38 @@ constexpr UINT kAddMessage = WM_APP + 0x7A;
 constexpr UINT kRemoveMessage = WM_APP + 0x7B;
 constexpr UINT kClearMessage = WM_APP + 0x7C;
 constexpr UINT kStopMessage = WM_APP + 0x7D;
+constexpr UINT kFireMessage = WM_APP + 0x7E;
+constexpr UINT_PTR kHoldTimer = 0x7F10;
 constexpr wchar_t kManagerClass[] = L"XGHotkey.Manager";
 constexpr wchar_t kProbeClass[] = L"XGHotkey.Probe";
+
+enum class EntryKind { Normal, Hold, Sequence };
 
 struct Entry {
     Hotkey hotkey;
     HotkeyManager::Callback callback;
+    EntryKind kind = EntryKind::Normal;
+    uint32_t holdMs = 0;
+    bool holdActive = false;
+    ULONGLONG holdStart = 0;
+    std::vector<Hotkey> sequence;
+    size_t seqIndex = 0;
+    ULONGLONG seqDeadline = 0;
+    uint32_t seqTimeoutMs = 2000;
 };
 
 struct AddRequest {
     Hotkey hotkey;
     HotkeyManager::Callback callback;
+    EntryKind kind = EntryKind::Normal;
+    uint32_t holdMs = 0;
+    std::vector<Hotkey> sequence;
+    uint32_t timeoutMs = 2000;
     bool ok = false;
     DWORD error = 0;
 };
+
+thread_local void* g_hookImpl = nullptr;
 
 } // namespace
 
@@ -219,6 +237,59 @@ std::wstring FormatHotkey(const Hotkey& hk) {
     return out;
 }
 
+bool ParseHotkeySequence(const std::wstring& text, std::vector<Hotkey>& out, std::string* err) {
+    if (err) err->clear();
+    out.clear();
+    std::vector<std::wstring> parts;
+    std::wstring cur;
+    const std::wstring trimmed = Trim(text);
+    if (trimmed.empty()) {
+        if (err) *err = "empty hotkey sequence";
+        return false;
+    }
+    for (size_t i = 0; i < trimmed.size(); ++i) {
+        const wchar_t c = trimmed[i];
+        if (c == L',' || (c == L'-' && i + 1 < trimmed.size() && trimmed[i + 1] == L'>')) {
+            if (c == L'-') ++i;
+            parts.push_back(Trim(cur));
+            cur.clear();
+        } else {
+            cur.push_back(c);
+        }
+    }
+    parts.push_back(Trim(cur));
+    for (const auto& part : parts) {
+        if (part.empty()) {
+            if (err) *err = "empty step in hotkey sequence";
+            out.clear();
+            return false;
+        }
+        Hotkey hk;
+        std::string stepErr;
+        if (!ParseHotkey(part, hk, &stepErr)) {
+            if (err) *err = "bad step in hotkey sequence: " + stepErr;
+            out.clear();
+            return false;
+        }
+        out.push_back(hk);
+    }
+    if (out.size() < 2) {
+        if (err) *err = "hotkey sequence needs at least two steps";
+        out.clear();
+        return false;
+    }
+    return true;
+}
+
+std::wstring FormatHotkeySequence(const std::vector<Hotkey>& sequence) {
+    std::wstring out;
+    for (size_t i = 0; i < sequence.size(); ++i) {
+        if (i) out += L", ";
+        out += FormatHotkey(sequence[i]);
+    }
+    return out;
+}
+
 bool IsHotkeyAvailable(const Hotkey& hk, std::string* err) {
     if (err) err->clear();
     if (hk.vk == 0) {
@@ -264,6 +335,8 @@ struct HotkeyManager::Impl {
     std::atomic<bool> running{false};
     std::unordered_map<int, Entry> entries;
     std::atomic<int> nextId{1};
+    HHOOK hook = nullptr;
+    uint32_t modState = 0;
 
     ~Impl() { Stop(); }
 
@@ -280,6 +353,107 @@ struct HotkeyManager::Impl {
         running = false;
     }
 
+    void InstallHook() {
+        modState = 0;
+        if (GetAsyncKeyState(VK_CONTROL) & 0x8000) modState |= kModCtrl;
+        if (GetAsyncKeyState(VK_MENU) & 0x8000) modState |= kModAlt;
+        if (GetAsyncKeyState(VK_SHIFT) & 0x8000) modState |= kModShift;
+        if ((GetAsyncKeyState(VK_LWIN) & 0x8000) || (GetAsyncKeyState(VK_RWIN) & 0x8000)) {
+            modState |= kModWin;
+        }
+        g_hookImpl = this;
+        hook = SetWindowsHookExW(WH_KEYBOARD_LL, &Impl::HookProc, GetModuleHandleW(nullptr), 0);
+        if (!hook) g_hookImpl = nullptr;
+    }
+
+    void HandleSequenceKey(uint32_t vk, uint32_t mods) {
+        const ULONGLONG now = GetTickCount64();
+        std::vector<int> fire;
+        HWND w = nullptr;
+        {
+            std::lock_guard<std::mutex> lk(mu);
+            w = hwnd;
+            const uint32_t curMods = mods & 0x000F;
+            for (auto& kv : entries) {
+                Entry& e = kv.second;
+                if (e.kind != EntryKind::Sequence || e.sequence.empty() || !e.callback) continue;
+                if (e.seqIndex > 0 && now > e.seqDeadline) e.seqIndex = 0;
+                if (e.seqIndex >= e.sequence.size()) e.seqIndex = 0;
+                auto matches = [&](const Hotkey& x) {
+                    return (x.modifiers & 0x000F) == curMods && x.vk == vk;
+                };
+                if (matches(e.sequence[e.seqIndex])) {
+                    ++e.seqIndex;
+                    if (e.seqIndex >= e.sequence.size()) {
+                        e.seqIndex = 0;
+                        e.seqDeadline = 0;
+                        e.hotkey = e.sequence.back();
+                        fire.push_back(kv.first);
+                    } else {
+                        e.seqDeadline = now + e.seqTimeoutMs;
+                    }
+                } else if (e.seqIndex > 0) {
+                    if (matches(e.sequence[0])) {
+                        e.seqIndex = 1;
+                        e.seqDeadline = now + e.seqTimeoutMs;
+                    } else {
+                        e.seqIndex = 0;
+                        e.seqDeadline = 0;
+                    }
+                }
+            }
+        }
+        if (w) {
+            for (int id : fire) PostMessageW(w, kFireMessage, static_cast<WPARAM>(id), 0);
+        }
+    }
+
+    void OnKey(WPARAM wp, const KBDLLHOOKSTRUCT* kb) {
+        if (!kb) return;
+        const bool down = (wp == WM_KEYDOWN || wp == WM_SYSKEYDOWN);
+        const bool up = (wp == WM_KEYUP || wp == WM_SYSKEYUP);
+        if (!down && !up) return;
+        const uint32_t vk = kb->vkCode;
+        uint32_t bit = 0;
+        switch (vk) {
+        case VK_CONTROL:
+        case VK_LCONTROL:
+        case VK_RCONTROL:
+            bit = kModCtrl;
+            break;
+        case VK_MENU:
+        case VK_LMENU:
+        case VK_RMENU:
+            bit = kModAlt;
+            break;
+        case VK_SHIFT:
+        case VK_LSHIFT:
+        case VK_RSHIFT:
+            bit = kModShift;
+            break;
+        case VK_LWIN:
+        case VK_RWIN:
+            bit = kModWin;
+            break;
+        default:
+            break;
+        }
+        if (bit) {
+            if (down) modState |= bit;
+            else modState &= ~bit;
+            return;
+        }
+        if (down) HandleSequenceKey(vk, modState);
+    }
+
+    static LRESULT CALLBACK HookProc(int code, WPARAM wp, LPARAM lp) {
+        if (code == HC_ACTION && g_hookImpl) {
+            auto* self = static_cast<Impl*>(g_hookImpl);
+            self->OnKey(wp, reinterpret_cast<KBDLLHOOKSTRUCT*>(lp));
+        }
+        return CallNextHookEx(nullptr, code, wp, lp);
+    }
+
     static LRESULT CALLBACK Proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         auto* self = reinterpret_cast<Impl*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
         switch (msg) {
@@ -292,13 +466,36 @@ struct HotkeyManager::Impl {
             auto* req = reinterpret_cast<AddRequest*>(lp);
             const int id = static_cast<int>(wp);
             if (!req) return 0;
-            if (RegisterHotKey(hwnd, id, req->hotkey.modifiers, req->hotkey.vk)) {
+            if (req->kind == EntryKind::Sequence) {
+                if (!self || !self->hook) {
+                    req->ok = false;
+                    req->error = ERROR_INVALID_FUNCTION;
+                    return 0;
+                }
+                Entry e;
+                e.kind = EntryKind::Sequence;
+                e.callback = std::move(req->callback);
+                e.sequence = std::move(req->sequence);
+                e.seqTimeoutMs = req->timeoutMs ? req->timeoutMs : 2000;
+                e.hotkey = e.sequence.empty() ? req->hotkey : e.sequence.back();
+                {
+                    std::lock_guard<std::mutex> lk(self->mu);
+                    self->entries[id] = std::move(e);
+                }
+                req->ok = true;
+                return 1;
+            }
+            const UINT mods = req->hotkey.modifiers |
+                              (req->kind == EntryKind::Hold ? static_cast<UINT>(kModNoRepeat) : 0);
+            if (RegisterHotKey(hwnd, id, mods, req->hotkey.vk)) {
                 req->ok = true;
                 if (self) {
                     std::lock_guard<std::mutex> lk(self->mu);
                     Entry e;
                     e.hotkey = req->hotkey;
                     e.callback = std::move(req->callback);
+                    e.kind = req->kind;
+                    e.holdMs = req->holdMs;
                     self->entries[id] = std::move(e);
                 }
             } else {
@@ -309,30 +506,42 @@ struct HotkeyManager::Impl {
         }
         case kRemoveMessage: {
             const int id = static_cast<int>(wp);
-            UnregisterHotKey(hwnd, id);
             if (self) {
                 std::lock_guard<std::mutex> lk(self->mu);
-                self->entries.erase(id);
+                auto it = self->entries.find(id);
+                if (it == self->entries.end()) return 0;
+                const EntryKind kind = it->second.kind;
+                self->entries.erase(it);
+                if (kind != EntryKind::Sequence) UnregisterHotKey(hwnd, id);
+            } else {
+                UnregisterHotKey(hwnd, id);
             }
             return 1;
         }
         case kClearMessage: {
             if (self) {
                 std::lock_guard<std::mutex> lk(self->mu);
-                for (const auto& kv : self->entries) UnregisterHotKey(hwnd, kv.first);
+                for (const auto& kv : self->entries) {
+                    if (kv.second.kind != EntryKind::Sequence) UnregisterHotKey(hwnd, kv.first);
+                }
                 self->entries.clear();
             }
+            KillTimer(hwnd, kHoldTimer);
             return 1;
         }
         case kStopMessage: {
             if (self) {
                 std::lock_guard<std::mutex> lk(self->mu);
-                for (const auto& kv : self->entries) UnregisterHotKey(hwnd, kv.first);
+                for (const auto& kv : self->entries) {
+                    if (kv.second.kind != EntryKind::Sequence) UnregisterHotKey(hwnd, kv.first);
+                }
                 self->entries.clear();
             }
+            KillTimer(hwnd, kHoldTimer);
             DestroyWindow(hwnd);
             return 0;
         }
+        case kFireMessage:
         case WM_HOTKEY: {
             if (!self) return 0;
             const int id = static_cast<int>(wp);
@@ -342,10 +551,50 @@ struct HotkeyManager::Impl {
                 std::lock_guard<std::mutex> lk(self->mu);
                 auto it = self->entries.find(id);
                 if (it == self->entries.end()) return 0;
+                if (msg == WM_HOTKEY && it->second.kind == EntryKind::Hold) {
+                    it->second.holdActive = true;
+                    it->second.holdStart = GetTickCount64();
+                    SetTimer(hwnd, kHoldTimer, 10, nullptr);
+                    return 0;
+                }
                 hk = it->second.hotkey;
                 cb = it->second.callback;
             }
             if (cb) cb(id, hk);
+            return 0;
+        }
+        case WM_TIMER: {
+            if (wp != kHoldTimer || !self) break;
+            struct FireItem {
+                int id;
+                Hotkey hk;
+                HotkeyManager::Callback cb;
+            };
+            std::vector<FireItem> fires;
+            {
+                std::lock_guard<std::mutex> lk(self->mu);
+                bool anyPending = false;
+                const ULONGLONG now = GetTickCount64();
+                for (auto& kv : self->entries) {
+                    Entry& e = kv.second;
+                    if (e.kind != EntryKind::Hold || !e.holdActive) continue;
+                    const bool down = (GetAsyncKeyState(static_cast<int>(e.hotkey.vk)) & 0x8000) != 0;
+                    if (!down) {
+                        e.holdActive = false;
+                        continue;
+                    }
+                    if (now - e.holdStart >= e.holdMs) {
+                        e.holdActive = false;
+                        if (e.callback) fires.push_back({kv.first, e.hotkey, e.callback});
+                    } else {
+                        anyPending = true;
+                    }
+                }
+                if (!anyPending) KillTimer(hwnd, kHoldTimer);
+            }
+            for (auto& f : fires) {
+                if (f.cb) f.cb(f.id, f.hk);
+            }
             return 0;
         }
         case WM_DESTROY: {
@@ -359,6 +608,7 @@ struct HotkeyManager::Impl {
         default:
             return DefWindowProcW(hwnd, msg, wp, lp);
         }
+        return 0;
     }
 
     void Run() {
@@ -383,15 +633,45 @@ struct HotkeyManager::Impl {
             running = false;
             return;
         }
+        InstallHook();
 
         MSG msg;
         while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
+        if (hook) {
+            UnhookWindowsHookEx(hook);
+            hook = nullptr;
+        }
+        if (g_hookImpl == this) g_hookImpl = nullptr;
         running = false;
     }
 };
+
+namespace {
+int DispatchAdd(HWND w, std::atomic<int>& nextId, AddRequest& req, std::string* err) {
+    if (!w) {
+        if (err) *err = "hotkey window unavailable";
+        return 0;
+    }
+    int id = nextId.fetch_add(1);
+    if (id <= 0 || id >= 0xBFFF) {
+        nextId.store(2);
+        id = 1;
+    }
+    if (!SendMessageW(w, kAddMessage, static_cast<WPARAM>(id), reinterpret_cast<LPARAM>(&req))) {
+        if (err) {
+            *err = (req.kind == EntryKind::Sequence ? "register hotkey sequence failed ("
+                                                    : "register hotkey failed (") +
+                   std::to_string(static_cast<unsigned long>(req.error ? req.error : GetLastError())) +
+                   ")";
+        }
+        return 0;
+    }
+    return id;
+}
+} // namespace
 
 HotkeyManager::HotkeyManager() noexcept : impl_(new Impl()) {}
 HotkeyManager::~HotkeyManager() { Stop(); }
@@ -434,29 +714,61 @@ int HotkeyManager::Register(const Hotkey& hk, Callback cb, std::string* err) {
         std::lock_guard<std::mutex> lk(impl_->mu);
         w = impl_->hwnd;
     }
-    if (!w) {
-        if (err) *err = "hotkey window unavailable";
-        return 0;
-    }
-
-    int id = impl_->nextId.fetch_add(1);
-    if (id <= 0 || id >= 0xBFFF) {
-        impl_->nextId.store(2);
-        id = 1;
-    }
-
     AddRequest req;
     req.hotkey = hk;
     req.callback = std::move(cb);
-    if (!SendMessageW(w, kAddMessage, static_cast<WPARAM>(id), reinterpret_cast<LPARAM>(&req))) {
-        if (err) {
-            *err = "register hotkey failed (" +
-                   std::to_string(static_cast<unsigned long>(req.error ? req.error : GetLastError())) +
-                   ")";
-        }
+    req.kind = EntryKind::Normal;
+    return DispatchAdd(w, impl_->nextId, req, err);
+}
+
+int HotkeyManager::RegisterHold(const Hotkey& hk, uint32_t holdMs, Callback cb, std::string* err) {
+    if (err) err->clear();
+    if (!impl_ || !Running()) {
+        if (err) *err = "hotkey manager not started";
         return 0;
     }
-    return id;
+    if (hk.vk == 0) {
+        if (err) *err = "invalid hotkey";
+        return 0;
+    }
+    if (holdMs == 0) {
+        if (err) *err = "hold time must be greater than zero";
+        return 0;
+    }
+    HWND w = nullptr;
+    {
+        std::lock_guard<std::mutex> lk(impl_->mu);
+        w = impl_->hwnd;
+    }
+    AddRequest req;
+    req.hotkey = hk;
+    req.callback = std::move(cb);
+    req.kind = EntryKind::Hold;
+    req.holdMs = holdMs;
+    return DispatchAdd(w, impl_->nextId, req, err);
+}
+
+int HotkeyManager::RegisterSequence(const std::wstring& text, Callback cb, uint32_t timeoutMs,
+                                    std::string* err) {
+    if (err) err->clear();
+    if (!impl_ || !Running()) {
+        if (err) *err = "hotkey manager not started";
+        return 0;
+    }
+    std::vector<Hotkey> steps;
+    if (!ParseHotkeySequence(text, steps, err)) return 0;
+    HWND w = nullptr;
+    {
+        std::lock_guard<std::mutex> lk(impl_->mu);
+        w = impl_->hwnd;
+    }
+    AddRequest req;
+    req.kind = EntryKind::Sequence;
+    req.callback = std::move(cb);
+    req.sequence = std::move(steps);
+    req.hotkey = req.sequence.back();
+    req.timeoutMs = timeoutMs;
+    return DispatchAdd(w, impl_->nextId, req, err);
 }
 
 bool HotkeyManager::Unregister(int id) {
@@ -493,6 +805,52 @@ std::vector<int> HotkeyManager::RegisteredIds() const {
     std::lock_guard<std::mutex> lk(impl_->mu);
     out.reserve(impl_->entries.size());
     for (const auto& kv : impl_->entries) out.push_back(kv.first);
+    return out;
+}
+
+int HotkeyManager::FindRegistered(const Hotkey& hk) const {
+    if (!impl_ || hk.vk == 0) return 0;
+    std::lock_guard<std::mutex> lk(impl_->mu);
+    const uint32_t wantMods = hk.modifiers & ~static_cast<uint32_t>(kModNoRepeat);
+    for (const auto& kv : impl_->entries) {
+        const Entry& e = kv.second;
+        if (e.kind == EntryKind::Sequence) continue;
+        if (e.hotkey.vk == hk.vk &&
+            (e.hotkey.modifiers & ~static_cast<uint32_t>(kModNoRepeat)) == wantMods) {
+            return kv.first;
+        }
+    }
+    return 0;
+}
+
+HotkeyOccupant QueryHotkeyOccupant(const Hotkey& hk, const HotkeyManager* manager) {
+    HotkeyOccupant out;
+    if (hk.vk == 0) {
+        out.error = ERROR_INVALID_PARAMETER;
+        return out;
+    }
+    if (manager) {
+        const int id = manager->FindRegistered(hk);
+        if (id > 0) {
+            out.busy = true;
+            out.ownedByCurrentProcess = true;
+            out.processId = GetCurrentProcessId();
+            out.hotkeyId = id;
+            out.error = ERROR_HOTKEY_ALREADY_REGISTERED;
+            return out;
+        }
+    }
+    std::string err;
+    if (IsHotkeyAvailable(hk, &err)) {
+        out.available = true;
+        return out;
+    }
+    out.busy = true;
+    if (err.find("1409") != std::string::npos) {
+        out.error = ERROR_HOTKEY_ALREADY_REGISTERED;
+    } else {
+        out.error = ERROR_INVALID_PARAMETER;
+    }
     return out;
 }
 
