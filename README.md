@@ -25,11 +25,11 @@ Apache-2.0 许可与构建约定（C++17、MSVC `/utf-8`、UTF-8 BOM 源码、CM
 | `modShell/` | XGSHELL | `XGSHELL::xgshell` | Windows 桌面壳集成：单实例互斥 + 激活已有窗口、协议/文件关联（HKCU）、IShellLink 快捷方式、开机自启、托盘、已知文件夹、资源管理器动作、提权重启，图标/缩略图提取（PNG + RGBA 直出）、LRU 图标缓存与 `ITaskbarList3` 任务栏进度/覆盖图标 |
 | `modCrash/` | XGCRASH | `XGCRASH::xgcrash` | 崩溃转储：SEH / `std::terminate` / 可选 VEH 三路汇到 `MiniDumpWriteDump`，固定目录 + 保留最近 N 个 + 写完回调 |
 | `modHook/` | XGHOOK | `XGHOOK::xghook` | API Hook：内联 detour（指令搬迁 + 近地址 trampoline + 线程冻结、RIP/rel32 重算）、IAT 槽位替换，跨进程版 `RemoteHook`（注入自带的 `xghook_remote.dll`，在目标里挂同一套内联 Hook，支持计数/改返回值），键盘钩子 `KeyboardHook`（`WH_KEYBOARD_LL`）/ `KeyboardHookGlobal`（`WH_KEYBOARD` + `xghook_kbd.dll`）与鼠标钩子 `MouseHook`（`WH_MOUSE_LL`）/ `MouseHookGlobal`（`WH_MOUSE` + `xghook_mouse.dll`），只拦单键、组合键放行，RAII 挂载/停用/卸载 |
-| `modMedia/` | XGMEDIA | `XGMEDIA::xgmedia` | 多媒体工具箱：UTF-8/代码页与 hex/base32/URL/HTML/C 转义、ByteReader/varint/位读、XOR/RC4 反混淆、图片/视频/音频头解析 + WIC 图片解码与 PNG 编码；WASAPI 音频设备枚举、默认设备音量/静音读写；SMTC 当前媒体会话（曲名/歌手/专辑/进度/播放状态/可控制项）与控制命令 |
+| `modMedia/` | XGMEDIA | `XGMEDIA::xgmedia` | 多媒体工具箱：UTF-8/代码页与 hex/base32/URL/HTML/C 转义、ByteReader/varint/位读、XOR/RC4 反混淆、图片/视频/音频头解析 + WIC 图片解码与 PNG 编码；WASAPI 音频设备枚举、默认设备音量/静音读写；SMTC 当前媒体会话（曲名/歌手/专辑/进度/播放状态/可控制项）、当前媒体封面缩略图（RGBA / PNG）与控制命令 |
 | `modIpc/` | XGIPC | `XGIPC::xgipc` | 本机 IPC：命名管道（`\\.\pipe\`）+ 8 字节头成帧、16 MiB 上限、连接池 + `Broadcast` 同步广播与 `BroadcastAsync` 排队广播（主题/图标变更一发多收、不卡慢消费者）、`Recv` 带超时且超时不吃掉半条消息、对端 pid 直取 |
-| `modSystem/` | XGSYSTEM | `XGSYSTEM::xgsystem` | 系统集成：深浅色模式、强调色/着色色、高对比度、透明效果、DPI 与每屏缩放、显示器枚举、电池状态与 `ThemeWatcher` 系统广播；剪贴板文本/图片/文件读写与 `ClipboardWatcher`；电源计划枚举/切换、休眠/锁屏/关机等电源动作与防休眠 |
-| `modWindow/` | XGWINDOW | `XGWINDOW::xgwindow` | 窗口辅助：置顶/无边框切换、DWM 圆角与深色标题栏、捕获排除、分层透明度、矩形读写、跨显示器移动与居中 |
-| `modHotkey/` | XGHOTKEY | `XGHOTKEY::xghotkey` | 全局热键：热键字符串解析/格式化（Ctrl/Alt/Shift/Win/NoRepeat、字母数字/F1-F24/命名键）、占用探测、隐藏窗口消息线程上的注册/注销/冲突检测（1409）与回调分发 |
+| `modSystem/` | XGSYSTEM | `XGSYSTEM::xgsystem` | 系统集成：深浅色模式、强调色/着色色、高对比度、透明效果、DPI 与每屏缩放、显示器枚举与显示配置（活动显示器/模式列表/分辨率刷新率切换/主屏设置）、电池状态与 `ThemeWatcher` 系统广播；剪贴板文本/图片/文件读写与 `ClipboardWatcher`；电源计划枚举/切换、休眠/锁屏/关机等电源动作与防休眠 |
+| `modWindow/` | XGWINDOW | `XGWINDOW::xgwindow` | 窗口辅助：置顶/无边框切换、DWM 圆角与深色标题栏、捕获排除、分层透明度与淡入淡出、矩形读写、跨显示器移动与居中、DPI 感知切换与查询、点击穿透、窗口阴影、贴边/半屏吸附 |
+| `modHotkey/` | XGHOTKEY | `XGHOTKEY::xghotkey` | 全局热键：热键字符串解析/格式化（Ctrl/Alt/Shift/Win/NoRepeat、字母数字/F1-F24/命名键）、多步热键序列（`Ctrl+K, Ctrl+C`）、长按触发、占用探测与本进程占用查询、隐藏窗口消息线程上的注册/注销/冲突检测（1409）与回调分发 |
 | `modCore/` | XGCORE | `XGCORE::xgcore` | 聚合头 `<xgcore/xgcore.h>`（`__has_include` 收拢已构建模块）+ 版本宏与运行期版本/构建时间/已编译模块清单 |
 
 后续模块在此表登记。
@@ -122,11 +122,11 @@ ctest --test-dir .build -C Release --output-on-failure
 | `xgt_hook_remote` | 真起目标进程注入 agent：按名挂/按地址挂、计数增长、摘链后恢复、`Return` 后目标进程行为、错误文案 |
 | `xgt_keyboard` | 键盘钩子：判定状态机（单键拦截、组合键放行、被拦修饰键的补发、自动重复、注入事件同步、高级模式不拦修饰键）、低级/高级钩子的安装卸载、DLL 钩子函数的拦截与放行 |
 | `xgt_mouse` | 鼠标钩子：消息→按钮映射、按下/抬起成对拦截、组合键放行、名单外放行、低级/高级钩子的安装卸载、DLL 钩子函数的拦截与放行 |
-| `xgt_media` | UTF-8 校验与修复、hex/base32/URL/HTML/C 转义、ByteReader/varint/位读、XOR/RC4、十余种媒体头、WIC PNG 往返、WASAPI 设备枚举与默认设备音量/静音读写、SMTC 当前媒体会话容错查询 |
+| `xgt_media` | UTF-8 校验与修复、hex/base32/URL/HTML/C 转义、ByteReader/varint/位读、XOR/RC4、十余种媒体头、WIC PNG 往返、WASAPI 设备枚举与默认设备音量/静音读写、SMTC 当前媒体会话与封面缩略图容错查询 |
 | `xgt_ipc` | 管道连接池（3 客户端、广播、定向、1 MiB 异步广播不卡调用方且保序）、`Recv` 超时后连接仍可用、对端关闭、断开回收、踢人、重名拒绝、`Stop` 断开全部连接 |
-| `xgt_system` | 深浅色/DPI/缩放/显示器/电池取值合法性、工作区落在屏幕内、主屏存在、`ScaleForWindow(nullptr)` 退回系统缩放、`ThemeWatcher` 启动/手动刷新/停止、剪贴板文本/图片/文件往返与监听、电源计划枚举/切换、防休眠/恢复休眠、非法参数拒绝 |
-| `xgt_window` | 隐藏窗口上的置顶/无边框/矩形读写/离屏居中、DWM 属性调用不崩、无效句柄统一返回 false |
-| `xgt_hotkey` | 热键解析/格式化与非法输入、占用探测、注册/重复注册 1409/注销/重注册/`UnregisterAll`、未启动报错 |
+| `xgt_system` | 深浅色/DPI/缩放/显示器/电池取值合法性、工作区落在屏幕内、主屏存在、显示配置枚举/模式列表与非法参数拒绝、`ScaleForWindow(nullptr)` 退回系统缩放、`ThemeWatcher` 启动/手动刷新/停止、剪贴板文本/图片/文件往返与监听、电源计划枚举/切换、防休眠/恢复休眠 |
+| `xgt_window` | 隐藏窗口上的置顶/无边框/矩形读写/离屏居中、DWM 属性调用不崩、DPI 查询/切换、点击穿透往返、阴影/淡入淡出、贴边/半屏吸附、无效句柄统一返回 false |
+| `xgt_hotkey` | 热键解析/格式化与非法输入、序列解析/格式化、占用探测与本进程占用查询、注册/重复注册 1409/注销/重注册/`UnregisterAll`、未启动报错、长按与序列合成按键触发 |
 | `xgt_net` | 百分号/query 编解码、`HasHeader`/`Response::Header`、自建回环 HTTP 服务上的真实请求 |
 | `xgt_core` | 聚合头单 TU 编译、版本与模块清单、跨模块 parse→写盘→读回→哈希 |
 

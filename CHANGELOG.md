@@ -103,6 +103,21 @@
 - **XGSYSTHEME 锁屏/解锁通知**（`modSysTheme/`）：`ThemeWatcher` 注册
   `WTSRegisterSessionNotification`，收到 `WM_WTSSESSION_CHANGE` 的 `WTS_SESSION_LOCK` /
   `WTS_SESSION_UNLOCK` 时也会防抖重读并回调（锁屏期间可能换过主题，解锁回来立刻跟上）。
+- **XGMEDIA SMTC 封面缩略图**（`modMedia/`）：新增 `GetCurrentMediaThumbnail(Image&, maxDim, err)` 与
+  `GetCurrentMediaCoverPng(std::vector<uint8_t>&, maxDim, err)`：通过 `IMediaProperties::get_Thumbnail`
+  取当前媒体缩略图流，经 `CreateStreamOverRandomAccessStream` 读字节后交给 WIC 解码成 RGBA 或编码成 PNG；
+  无封面/无会话时返回 false 并带 err。MinGW 下补了 `shcore` 中条件隐藏的声明。
+- **XGWINDOW DPI / 点击穿透 / 阴影 / 淡入淡出 / 贴边**（`modWindow/`）：新增 `SetThreadDpiAwareness` /
+  `GetThreadDpiAwareness`（运行时动态取 `SetThreadDpiAwarenessContext` 等）、`GetWindowDpi`、
+  `SetClickThrough` / `IsClickThrough`、`SetDropShadow`、`FadeWindow`、`SnapToEdge`（支持半屏）。
+- **XGSYSTEM 显示器配置**（`modSystem/`）：新增 `DisplayInfo` / `DisplayMode` 与 `ListDisplays` /
+  `ListDisplayModes` / `SetDisplayMode` / `SetPrimaryDisplay`。活动显示器通过 `QueryDisplayConfig` 读取并
+  用 GDI 兜底；切换分辨率/刷新率先 `CDS_TEST` 再应用；设置主屏走 `CDS_SET_PRIMARY | CDS_UPDATEREGISTRY`。
+- **XGHOTKEY 序列 / 长按 / 占用查询**（`modHotkey/`）：新增 `ParseHotkeySequence` / `FormatHotkeySequence`
+  （`,` 或 `->` 分隔）、`HotkeyManager::RegisterHold`（按住达到 holdMs 触发一次）、
+  `HotkeyManager::RegisterSequence`（`WH_KEYBOARD_LL` 监听按键、不吞事件，匹配完成后经消息循环回调）、
+  `FindRegistered` 与 `QueryHotkeyOccupant`。Windows 无公开 API 反查外部热键占用进程，外部占用只返回
+  `busy=true / error=1409`，本进程注册可识别 `hotkeyId` 与 `processId`。
 - **fuzz**（`fuzz/`）：`CPPLOCLIB_BUILD_FUZZ=ON` 时编译三个目标，分别覆盖 XGCFG 解析与 Dump 往返、
   XGNET 的 gzip 解码、XGPATCH 的补丁解析与应用。MSVC 下用内置变异循环跑（可当 ctest 冒烟），
   `CPPLOCLIB_FUZZ_USE_LIBFUZZER=ON` + Clang 时切换为 libFuzzer + ASan。默认关闭，CI 不受影响。
