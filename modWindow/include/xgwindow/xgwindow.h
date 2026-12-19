@@ -74,4 +74,37 @@ bool CenterOnMonitor(void* hwnd, int monitorIndex = -1);
 // 把窗口连同尺寸平移到指定显示器工作区中心；同 CenterOnMonitor，语义更明确。
 bool MoveToMonitor(void* hwnd, int monitorIndex, bool center = true);
 
+enum class DpiAwareness {
+    Unaware,
+    SystemAware,
+    PerMonitor,
+    PerMonitorV2,
+};
+
+// 运行时切换当前线程的 DPI 感知（SetThreadDpiAwarenessContext，Win10 1607+）。
+bool SetThreadDpiAwareness(DpiAwareness awareness);
+DpiAwareness GetThreadDpiAwareness();
+// 窗口当前 DPI（GetDpiForWindow，老系统退回系统 DPI）；hwnd 无效返回 0。
+uint32_t GetWindowDpi(void* hwnd);
+
+// 点击穿透：WS_EX_TRANSPARENT，鼠标事件直接落到下层窗口。
+bool SetClickThrough(void* hwnd, bool on);
+bool IsClickThrough(void* hwnd);
+
+// 窗口阴影（CS_DROPSHADOW）。
+bool SetDropShadow(void* hwnd, bool on);
+
+// 分层窗口 alpha 渐变（0..255）；durationMs=0 直接跳到目标值。
+bool FadeWindow(void* hwnd, uint8_t fromAlpha, uint8_t toAlpha, uint32_t durationMs = 160);
+
+enum class Edge {
+    Left,
+    Right,
+    Top,
+    Bottom,
+};
+
+// 贴到窗口所在显示器工作区边缘；halfScreen=true 时占左/右半屏或上/下半屏。
+bool SnapToEdge(void* hwnd, Edge edge, bool halfScreen = false, uint32_t margin = 0);
+
 } // namespace xgwindow

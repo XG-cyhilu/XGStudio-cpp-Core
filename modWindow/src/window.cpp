@@ -19,6 +19,7 @@
 #include <windows.h>
 #include <dwmapi.h>
 
+#include <algorithm>
 #include <vector>
 
 #ifndef DWMWA_USE_IMMERSIVE_DARK_MODE
@@ -175,6 +176,179 @@ bool MoveToMonitor(void* hwnd, int monitorIndex, bool center) {
     const RECT work = MonitorWorkArea(h, monitorIndex);
     return SetWindowPos(h, nullptr, work.left, work.top, 0, 0,
                         SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE) != FALSE;
+}
+
+namespace {
+
+using SetThreadDpiCtxFn = HANDLE(WINAPI*)(HANDLE);
+using GetThreadDpiCtxFn = HANDLE(WINAPI*)();
+using GetAwarenessFn = int(WINAPI*)(HANDLE);
+using GetDpiForWindowFn = UINT(WINAPI*)(HWND);
+using GetDpiForSystemFn = UINT(WINAPI*)();
+
+HANDLE ToContext(DpiAwareness awareness) {
+    switch (awareness) {
+    case DpiAwareness::Unaware:
+        return reinterpret_cast<HANDLE>(static_cast<LONG_PTR>(-1));
+    case DpiAwareness::SystemAware:
+        return reinterpret_cast<HANDLE>(static_cast<LONG_PTR>(-2));
+    case DpiAwareness::PerMonitor:
+        return reinterpret_cast<HANDLE>(static_cast<LONG_PTR>(-3));
+    case DpiAwareness::PerMonitorV2:
+        return reinterpret_cast<HANDLE>(static_cast<LONG_PTR>(-4));
+    }
+    return nullptr;
+}
+
+} // namespace
+
+bool SetThreadDpiAwareness(DpiAwareness awareness) {
+    HMODULE user = GetModuleHandleW(L"user32.dll");
+    if (!user) return false;
+    auto fn = reinterpret_cast<SetThreadDpiCtxFn>(
+        reinterpret_cast<void*>(GetProcAddress(user, "SetThreadDpiAwarenessContext")));
+    HANDLE ctx = ToContext(awareness);
+    if (!fn || !ctx) return false;
+    return fn(ctx) != nullptr;
+}
+
+DpiAwareness GetThreadDpiAwareness() {
+    HMODULE user = GetModuleHandleW(L"user32.dll");
+    if (!user) return DpiAwareness::Unaware;
+    auto getCtx = reinterpret_cast<GetThreadDpiCtxFn>(
+        reinterpret_cast<void*>(GetProcAddress(user, "GetThreadDpiAwarenessContext")));
+    auto getAwareness = reinterpret_cast<GetAwarenessFn>(
+        reinterpret_cast<void*>(GetProcAddress(user, "GetAwarenessFromDpiAwarenessContext")));
+    if (!getCtx || !getAwareness) return DpiAwareness::Unaware;
+    HANDLE ctx = getCtx();
+    if (!ctx) return DpiAwareness::Unaware;
+    if (ctx == ToContext(DpiAwareness::PerMonitorV2)) return DpiAwareness::PerMonitorV2;
+    const int value = getAwareness(ctx);
+    if (value == 2) return DpiAwareness::PerMonitor;
+    if (value == 1) return DpiAwareness::SystemAware;
+    return DpiAwareness::Unaware;
+}
+
+uint32_t GetWindowDpi(void* hwnd) {
+    if (!Valid(hwnd)) return 0;
+    HMODULE user = GetModuleHandleW(L"user32.dll");
+    if (user) {
+        auto fn = reinterpret_cast<GetDpiForWindowFn>(
+            reinterpret_cast<void*>(GetProcAddress(user, "GetDpiForWindow")));
+        if (fn) {
+            const UINT dpi = fn(H(hwnd));
+            if (dpi != 0) return dpi;
+        }
+        auto sys = reinterpret_cast<GetDpiForSystemFn>(
+            reinterpret_cast<void*>(GetProcAddress(user, "GetDpiForSystem")));
+        if (sys) {
+            const UINT dpi = sys();
+            if (dpi != 0) return dpi;
+        }
+    }
+    HDC dc = GetDC(nullptr);
+    const int dpi = dc ? GetDeviceCaps(dc, LOGPIXELSX) : 96;
+    if (dc) ReleaseDC(nullptr, dc);
+    return static_cast<uint32_t>(dpi > 0 ? dpi : 96);
+}
+
+bool SetClickThrough(void* hwnd, bool on) {
+    if (!Valid(hwnd)) return false;
+    HWND h = H(hwnd);
+    LONG_PTR ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
+    if (on) {
+        ex |= WS_EX_LAYERED | WS_EX_TRANSPARENT;
+    } else {
+        ex &= ~static_cast<LONG_PTR>(WS_EX_TRANSPARENT);
+    }
+    SetWindowLongPtrW(h, GWL_EXSTYLE, ex);
+    return SetWindowPos(h, nullptr, 0, 0, 0, 0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE |
+                            SWP_FRAMECHANGED) != FALSE;
+}
+
+bool IsClickThrough(void* hwnd) {
+    if (!Valid(hwnd)) return false;
+    return (GetWindowLongPtrW(H(hwnd), GWL_EXSTYLE) & WS_EX_TRANSPARENT) != 0;
+}
+
+bool SetDropShadow(void* hwnd, bool on) {
+    if (!Valid(hwnd)) return false;
+    HWND h = H(hwnd);
+    LONG_PTR cls = GetClassLongPtrW(h, GCL_STYLE);
+    if (on) {
+        cls |= CS_DROPSHADOW;
+    } else {
+        cls &= ~static_cast<LONG_PTR>(CS_DROPSHADOW);
+    }
+    SetClassLongPtrW(h, GCL_STYLE, cls);
+    return SetWindowPos(h, nullptr, 0, 0, 0, 0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE |
+                            SWP_FRAMECHANGED) != FALSE;
+}
+
+bool FadeWindow(void* hwnd, uint8_t fromAlpha, uint8_t toAlpha, uint32_t durationMs) {
+    if (!Valid(hwnd)) return false;
+    if (!SetLayeredAlpha(hwnd, fromAlpha)) return false;
+    if (durationMs == 0 || fromAlpha == toAlpha) return SetLayeredAlpha(hwnd, toAlpha);
+    const int steps = std::max(1, static_cast<int>(durationMs / 15));
+    const int from = fromAlpha;
+    const int to = toAlpha;
+    bool ok = true;
+    for (int i = 1; i <= steps; ++i) {
+        Sleep(std::max<uint32_t>(1, durationMs / static_cast<uint32_t>(steps)));
+        const int a = from + (to - from) * i / steps;
+        ok = SetLayeredAlpha(hwnd, static_cast<uint8_t>(a)) && ok;
+    }
+    return ok && SetLayeredAlpha(hwnd, toAlpha);
+}
+
+bool SnapToEdge(void* hwnd, Edge edge, bool halfScreen, uint32_t margin) {
+    if (!Valid(hwnd)) return false;
+    HWND h = H(hwnd);
+    RECT wrc{};
+    if (!GetWindowRect(h, &wrc)) return false;
+    const RECT work = MonitorWorkArea(h, -1);
+    int w = wrc.right - wrc.left;
+    int hgt = wrc.bottom - wrc.top;
+    const int m = static_cast<int>(margin);
+    int x = wrc.left;
+    int y = wrc.top;
+
+    if (halfScreen) {
+        if (edge == Edge::Left || edge == Edge::Right) {
+            w = (work.right - work.left) / 2;
+            hgt = work.bottom - work.top;
+            y = work.top;
+            x = (edge == Edge::Left) ? work.left + m : work.right - m - w;
+        } else {
+            w = work.right - work.left;
+            hgt = (work.bottom - work.top) / 2;
+            x = work.left;
+            y = (edge == Edge::Top) ? work.top + m : work.bottom - m - hgt;
+        }
+    } else {
+        switch (edge) {
+        case Edge::Left:
+            x = static_cast<int>(work.left) + m;
+            y = std::clamp<int>(y, static_cast<int>(work.top), static_cast<int>(work.bottom) - hgt);
+            break;
+        case Edge::Right:
+            x = static_cast<int>(work.right) - m - w;
+            y = std::clamp<int>(y, static_cast<int>(work.top), static_cast<int>(work.bottom) - hgt);
+            break;
+        case Edge::Top:
+            y = static_cast<int>(work.top) + m;
+            x = std::clamp<int>(x, static_cast<int>(work.left), static_cast<int>(work.right) - w);
+            break;
+        case Edge::Bottom:
+            y = static_cast<int>(work.bottom) - m - hgt;
+            x = std::clamp<int>(x, static_cast<int>(work.left), static_cast<int>(work.right) - w);
+            break;
+        }
+    }
+    return SetWindowPos(h, nullptr, x, y, w, hgt,
+                        SWP_NOZORDER | SWP_NOACTIVATE) != FALSE;
 }
 
 } // namespace xgwindow

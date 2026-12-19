@@ -108,6 +108,54 @@ int main() {
     XGT_CHECK(xgwindow::GetBounds(hwnd, got));
     XGT_CHECK(got.Width() == 320 && got.Height() == 200);
 
+    // DPI 感知与窗口 DPI
+    XGT_CHECK(xgwindow::GetWindowDpi(nullptr) == 0);
+    XGT_CHECK(xgwindow::GetWindowDpi(hwnd) >= 96);
+    const xgwindow::DpiAwareness oldAwareness = xgwindow::GetThreadDpiAwareness();
+    if (xgwindow::SetThreadDpiAwareness(xgwindow::DpiAwareness::PerMonitor)) {
+        const xgwindow::DpiAwareness now = xgwindow::GetThreadDpiAwareness();
+        XGT_CHECK(now == xgwindow::DpiAwareness::PerMonitor ||
+                  now == xgwindow::DpiAwareness::PerMonitorV2);
+        xgwindow::SetThreadDpiAwareness(oldAwareness);
+    }
+
+    // 点击穿透
+    XGT_CHECK(!xgwindow::IsClickThrough(nullptr));
+    XGT_CHECK(xgwindow::SetClickThrough(hwnd, true));
+    XGT_CHECK(xgwindow::IsClickThrough(hwnd));
+    XGT_CHECK(xgwindow::SetClickThrough(hwnd, false));
+    XGT_CHECK(!xgwindow::IsClickThrough(hwnd));
+
+    // 阴影
+    XGT_CHECK(xgwindow::SetDropShadow(hwnd, true));
+    XGT_CHECK((GetClassLongPtrW(hwnd, GCL_STYLE) & CS_DROPSHADOW) != 0);
+    XGT_CHECK(xgwindow::SetDropShadow(hwnd, false));
+    XGT_CHECK((GetClassLongPtrW(hwnd, GCL_STYLE) & CS_DROPSHADOW) == 0);
+
+    // 淡入淡出
+    XGT_CHECK(xgwindow::FadeWindow(nullptr, 255, 0, 0) == false);
+    XGT_CHECK(xgwindow::FadeWindow(hwnd, 255, 128, 0));
+    BYTE alpha = 0;
+    DWORD flags = 0;
+    XGT_CHECK(GetLayeredWindowAttributes(hwnd, nullptr, &alpha, &flags) != FALSE);
+    XGT_CHECK(alpha == 128);
+
+    // 贴边吸附与半屏
+    xgwindow::Rect small{100, 100, 420, 300};
+    XGT_CHECK(xgwindow::SetBounds(hwnd, small));
+    XGT_CHECK(xgwindow::SnapToEdge(hwnd, xgwindow::Edge::Left));
+    XGT_CHECK(xgwindow::GetBounds(hwnd, got));
+    MONITORINFO mi{};
+    mi.cbSize = sizeof mi;
+    XGT_CHECK(GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mi) != FALSE);
+    XGT_CHECK(got.left == mi.rcWork.left);
+    XGT_CHECK(got.Width() == 320 && got.Height() == 200);
+    XGT_CHECK(xgwindow::SnapToEdge(hwnd, xgwindow::Edge::Right, true));
+    XGT_CHECK(xgwindow::GetBounds(hwnd, got));
+    XGT_CHECK(got.Width() == (mi.rcWork.right - mi.rcWork.left) / 2);
+    XGT_CHECK(got.Height() == mi.rcWork.bottom - mi.rcWork.top);
+    XGT_CHECK(got.right == mi.rcWork.right);
+
     DestroyWindow(hwnd);
     XGT_FINISH("window");
 }
