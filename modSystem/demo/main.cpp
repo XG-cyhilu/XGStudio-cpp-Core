@@ -63,8 +63,24 @@ int wmain() {
         std::printf("battery=not present\n");
     }
 
-    std::wstring text;
     std::string err;
+    std::vector<xgsystem::DisplayInfo> displays;
+    if (xgsystem::ListDisplays(displays, &err)) {
+        for (const auto& d : displays) {
+            std::printf("display %ls %ls %dx%d @%uHz at (%d,%d)%s\n", d.device.c_str(),
+                        d.friendlyName.c_str(), d.width, d.height, d.refreshHz, d.x, d.y,
+                        d.primary ? " primary" : "");
+            std::vector<xgsystem::DisplayMode> modes;
+            if (xgsystem::ListDisplayModes(d.device, modes, &err) && !modes.empty()) {
+                std::printf("  modes=%zu first=%dx%d@%uHz\n", modes.size(), modes.front().width,
+                            modes.front().height, modes.front().refreshHz);
+            }
+        }
+    } else {
+        std::printf("displays: %s\n", err.c_str());
+    }
+
+    std::wstring text;
     if (xgsystem::GetClipboardText(text, &err)) {
         std::printf("clipboard text length=%zu\n", text.size());
     } else {

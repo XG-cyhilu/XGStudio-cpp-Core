@@ -32,6 +32,24 @@ watcher.Start([](const xgsystem::Snapshot& s) { ApplyPalette(s); });  // 监视�
 
 DPI 新 API 动态取，老系统退到 `GetDeviceCaps`；`ScaleForWindow(nullptr)` 退回系统缩放。
 
+### 显示器配置
+
+```cpp
+std::vector<xgsystem::DisplayInfo> displays;
+xgsystem::ListDisplays(displays, &err);          // 活动显示器：设备名/友好名/位置/尺寸/刷新率/是否主屏
+
+std::vector<xgsystem::DisplayMode> modes;
+xgsystem::ListDisplayModes(displays[0].device, modes, &err);
+xgsystem::SetDisplayMode(displays[0].device, modes[0], &err);
+xgsystem::SetPrimaryDisplay(displays[0].device, &err);
+```
+
+- `ListDisplays` 走 `GetDisplayConfigBufferSizes` / `QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS)`，读 source/target 设备信息与模式；拿不到时退回 `EnumDisplaySettingsExW`；
+- `ListDisplayModes` 用 `EnumDisplaySettingsExW` 枚举该设备支持的分辨率/刷新率/色深；
+- `SetDisplayMode` 先 `CDS_TEST` 确认模式支持再应用，失败时 `err` 带 `DISP_CHANGE_*` 码；
+- `SetPrimaryDisplay` 把目标设备挪到 `(0,0)` 并 `CDS_SET_PRIMARY | CDS_UPDATEREGISTRY`；
+- 无显示器/远程会话下可能只能拿到主屏信息，相关失败返回 `false` + `err`，不会崩。
+
 ## 剪贴板
 
 ```cpp
@@ -75,4 +93,4 @@ xgsystem::AllowSleep();
 
 依赖系统库 `user32 advapi32 wtsapi32 shell32 powrprof ole32`，无第三方依赖。CMake 目标 `XGSYSTEM::xgsystem`，选项 `XGSYSTEM_BUILD_DEMO`。
 
-`xgt_system` 用例覆盖外观取值合法性、`ThemeWatcher` 启动/刷新/停止、剪贴板文本/图片/文件往返回读、`ClipboardWatcher` 回调、电源计划枚举与 `SetKeepAwake`/`AllowSleep`（不会真的触发关机/重启/睡眠）。
+`xgt_system` 用例覆盖外观取值合法性、`ThemeWatcher` 启动/刷新/停止、剪贴板文本/图片/文件往返回读、`ClipboardWatcher` 回调、电源计划枚举与 `SetKeepAwake`/`AllowSleep`、活动显示器枚举/模式列表与非法显示模式/不存在设备的失败路径（不会真的切换分辨率或主屏）。

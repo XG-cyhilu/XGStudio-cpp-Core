@@ -33,7 +33,7 @@ if (MINGW)
     add_link_options(-static)
 endif()
 
-add_library(xgsystem STATIC src/theme.cpp src/clipboard.cpp src/power.cpp)
+add_library(xgsystem STATIC src/theme.cpp src/clipboard.cpp src/power.cpp src/display_config.cpp)
 add_library(XGSYSTEM::xgsystem ALIAS xgsystem)
 
 target_compile_features(xgsystem PUBLIC cxx_std_17)

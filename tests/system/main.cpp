@@ -185,5 +185,40 @@ int main() {
         XGT_CHECK(!xgsystem::ExecutePowerAction(static_cast<xgsystem::PowerAction>(99), &err));
     }
 
+    // 显示配置：QueryDisplayConfig 枚举 + 模式列表；不改真实分辨率
+    {
+        std::vector<xgsystem::DisplayInfo> displays;
+        XGT_CHECK_MSG(xgsystem::ListDisplays(displays, &err), err.c_str());
+        XGT_CHECK(!displays.empty());
+        bool hasPrimary = false;
+        for (const auto& d : displays) {
+            XGT_CHECK(!d.device.empty());
+            XGT_CHECK(d.width > 0 && d.height > 0);
+            XGT_CHECK(d.refreshHz > 0);
+            if (d.primary) hasPrimary = true;
+        }
+        XGT_CHECK(hasPrimary);
+
+        std::vector<xgsystem::DisplayMode> modes;
+        XGT_CHECK_MSG(xgsystem::ListDisplayModes(displays[0].device, modes, &err), err.c_str());
+        XGT_CHECK(!modes.empty());
+        bool foundCurrent = false;
+        for (const auto& m : modes) {
+            XGT_CHECK(m.width > 0 && m.height > 0);
+            if (m.width == displays[0].width && m.height == displays[0].height) foundCurrent = true;
+        }
+        XGT_CHECK(foundCurrent);
+
+        xgsystem::DisplayMode bad;
+        bad.width = 1;
+        bad.height = 1;
+        XGT_CHECK(!xgsystem::SetDisplayMode(displays[0].device, bad, &err));
+        XGT_CHECK(!err.empty());
+        XGT_CHECK(!xgsystem::SetDisplayMode(L"", bad, &err));
+        XGT_CHECK(!xgsystem::SetPrimaryDisplay(L"", &err));
+        XGT_CHECK(!xgsystem::SetPrimaryDisplay(L"\\\\.\\DISPLAY_NOPE", &err));
+        XGT_CHECK(!err.empty());
+    }
+
     XGT_FINISH("system");
 }

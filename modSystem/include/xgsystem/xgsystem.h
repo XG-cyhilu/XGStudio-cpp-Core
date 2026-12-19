@@ -118,6 +118,35 @@ void EnablePerMonitorDpi();
 // 某个窗口所在显示器的缩放；hwnd 为空时退回系统缩放。
 double ScaleForWindow(void* hwnd);
 
+struct DisplayMode {
+    int32_t width = 0;
+    int32_t height = 0;
+    uint32_t refreshHz = 0;
+    uint32_t bitsPerPixel = 32;
+};
+
+struct DisplayInfo {
+    std::wstring device;        // \\.\DISPLAY1
+    std::wstring friendlyName;  // 显示器友好名，可能为空
+    int32_t x = 0;              // 桌面坐标
+    int32_t y = 0;
+    int32_t width = 0;
+    int32_t height = 0;
+    uint32_t refreshHz = 0;
+    bool primary = false;
+};
+
+// 当前活动显示配置（QueryDisplayConfig 读取）。
+bool ListDisplays(std::vector<DisplayInfo>& out, std::string* err = nullptr);
+// 某个设备支持的分辨率/刷新率列表（EnumDisplaySettingsEx）。
+bool ListDisplayModes(const std::wstring& device, std::vector<DisplayMode>& out,
+                      std::string* err = nullptr);
+// 立即切换某个设备的分辨率/刷新率（ChangeDisplaySettingsEx）；不写注册表。
+bool SetDisplayMode(const std::wstring& device, const DisplayMode& mode,
+                    std::string* err = nullptr);
+// 把指定设备设为主显示器。
+bool SetPrimaryDisplay(const std::wstring& device, std::string* err = nullptr);
+
 // 盯系统外观变化的监视线程。
 //
 // 注册表里的 AppsUseLightTheme 不会主动通知任何人，靠轮询既费电又慢半拍；这里建一个
